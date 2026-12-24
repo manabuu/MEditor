@@ -1,4 +1,4 @@
-# MEditor (FudeEdit)
+# MEditor
 
 Android端末での快適な編集・閲覧・印刷を想定して設計された、オフライン対応のテキスト＆コードエディタです。PWAとしてそのままホーム画面に追加できるほか、同梱の Capacitor 設定および GitHub Actions ワークフローを使って野良APK（`.apk`）としてビルド・インストールできます。
 

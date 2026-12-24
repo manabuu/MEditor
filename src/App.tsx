@@ -691,12 +691,12 @@ export default function App() {
           <div className="flex shrink-0 items-center gap-2">
             <img
               src="/icon.svg"
-              alt="FudeEdit"
+              alt="MEditor"
               className="h-6 w-6 rounded-md object-cover"
               referrerPolicy="no-referrer"
             />
             <span className="hidden whitespace-nowrap text-sm font-bold tracking-tight sm:inline">
-              FudeEdit
+              MEditor
             </span>
           </div>
 

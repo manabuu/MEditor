@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'FudeEdit テキストエディタ',
-          short_name: 'FudeEdit',
+          name: 'MEditor テキストエディタ',
+          short_name: 'MEditor',
           description: 'Android向けの高機能テキスト・コードエディタ。シンタックスハイライト、Markdown/Mermaidプレビュー、Shift_JIS・UTF-8、印刷プレビュー対応。',
           lang: 'ja',
           theme_color: '#2557d6',

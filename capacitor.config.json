@@ -1,6 +1,6 @@
 {
-  "appId": "jp.fudeedit.editor",
-  "appName": "FudeEdit",
+  "appId": "jp.meditor.editor",
+  "appName": "MEditor",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "android": {

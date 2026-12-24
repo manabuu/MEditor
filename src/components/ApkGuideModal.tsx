@@ -10,8 +10,8 @@ interface ApkGuideModalProps {
 }
 
 const CAPACITOR_CONFIG = `{
-  "appId": "jp.fudeedit.editor",
-  "appName": "FudeEdit",
+  "appId": "jp.meditor.editor",
+  "appName": "MEditor",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "android": {
@@ -161,7 +161,7 @@ export const ApkGuideModal: React.FC<ApkGuideModalProps> = ({
                 style={{backgroundColor: 'var(--accent)', color: 'var(--accent-text)'}}
               >
                 <Download className="h-4 w-4" />
-                FudeEdit をインストールする
+                MEditor をインストールする
               </button>
             ) : isIOS ? (
               <ol className="mt-2.5 list-decimal space-y-1 pl-5 text-xs" style={{color: 'var(--text-secondary)'}}>

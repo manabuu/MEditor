@@ -1,6 +1,6 @@
 import type {EditorDocument} from '../types/editor';
 
-const WELCOME_MD = `# FudeEdit へようこそ
+const WELCOME_MD = `# MEditor へようこそ
 
 Android端末での編集・閲覧・印刷を快適に行えるテキスト＆コードエディタです。右上の **分割** ボタンを押すと、**横向きでは左右分割**・**縦向きでは上下分割** でリアルタイムプレビューが表示されます。
 
@@ -28,7 +28,7 @@ flowchart LR
 \`\`\`mermaid
 sequenceDiagram
     participant U as ユーザー
-    participant E as FudeEdit
+    participant E as MEditor
     participant S as 端末ストレージ
     U->>E: Shift_JISファイルを開く
     E-->>U: 自動判定して文字化けなしで表示
@@ -53,7 +53,7 @@ sequenceDiagram
 
 const SAMPLE_PYTHON = `#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""FudeEdit サンプルスクリプト（Python）"""
+"""MEditor サンプルスクリプト（Python）"""
 
 from dataclasses import dataclass
 from typing import List
