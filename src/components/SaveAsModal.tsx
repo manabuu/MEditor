@@ -24,7 +24,7 @@ export const SaveAsModal: React.FC<SaveAsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 pt-safe pb-safe"
       role="dialog"
       aria-modal="true"
       aria-label="名前を付けて保存"

@@ -4,12 +4,14 @@ import {
   FilePlus2,
   FolderOpen,
   Lock,
+  Moon,
   Printer,
   Save,
   SaveAll,
   Search,
   Settings2,
   Smartphone,
+  Sun,
   WrapText,
   X,
 } from 'lucide-react';
@@ -19,6 +21,7 @@ import {
   type CursorStats,
   type EditorDocument,
   type EditorSettings,
+  type EditorTheme,
   type FileEncoding,
   type LanguageId,
   type LineEnding,
@@ -134,6 +137,10 @@ export default function App() {
   });
   const [settings, setSettings] = useState<EditorSettings>(loadInitialSettings);
   const [printSettings, setPrintSettings] = useState<PrintSettings>(loadInitialPrintSettings);
+  const [systemDark, setSystemDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
 
   // Orientation detection: landscape -> left/right split, portrait -> top/bottom split
   const [isLandscape, setIsLandscape] = useState<boolean>(() => {
@@ -200,13 +207,43 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
 
-  // Apply theme class to document.documentElement
+  // Listen to OS dark mode changes in real time
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const resolvedTheme: EditorTheme =
+    settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : settings.theme;
+
+  // Apply theme class to document.documentElement and sync browser / Android system bars
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('dark', 'sepia');
-    if (settings.theme === 'dark') root.classList.add('dark');
-    if (settings.theme === 'sepia') root.classList.add('sepia');
-  }, [settings.theme]);
+    if (resolvedTheme === 'dark') root.classList.add('dark');
+    if (resolvedTheme === 'sepia') root.classList.add('sepia');
+
+    const bgHex =
+      resolvedTheme === 'dark' ? '#14181f' : resolvedTheme === 'sepia' ? '#ebe3d3' : '#ffffff';
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+      m.setAttribute('content', bgHex);
+    });
+    const androidSys = (
+      window as unknown as {
+        AndroidSystem?: {setTheme: (isDark: boolean, bgHex: string) => void};
+      }
+    ).AndroidSystem;
+    if (androidSys && typeof androidSys.setTheme === 'function') {
+      try {
+        androidSys.setTheme(resolvedTheme === 'dark', bgHex);
+      } catch {
+        // ignore
+      }
+    }
+  }, [resolvedTheme]);
 
   // Persist docs & settings cleanly in localStorage
   useEffect(() => {
@@ -757,18 +794,6 @@ export default function App() {
                   <SaveAll className="h-4 w-4" />
                   名前を付けて保存
                 </button>
-                <div className="my-1 border-t" style={{borderColor: 'var(--border-subtle)'}} />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowFileMenu(false);
-                    setShowApkGuide(true);
-                  }}
-                  className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-3 text-left text-xs hover:bg-[var(--bg-hover)]"
-                >
-                  <Smartphone className="h-4 w-4" />
-                  APK / インストール
-                </button>
               </div>
             )}
           </div>
@@ -863,6 +888,22 @@ export default function App() {
             }}
           >
             <Search className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            title={resolvedTheme === 'dark' ? 'ライトモードに切替' : 'ダークモードに切替'}
+            onClick={() =>
+              handleUpdateSettings({theme: resolvedTheme === 'dark' ? 'light' : 'dark'})
+            }
+            className={iconBtnClass}
+            style={{color: 'var(--text-secondary)'}}
+          >
+            {resolvedTheme === 'dark' ? (
+              <Sun className="h-4 w-4" />
+            ) : (
+              <Moon className="h-4 w-4" />
+            )}
           </button>
 
           <button
@@ -1029,6 +1070,7 @@ export default function App() {
               encoding={activeDoc.encoding}
               lineEnding={activeDoc.lineEnding}
               settings={settings}
+              resolvedTheme={resolvedTheme}
               onContentChange={(nextText) => updateActiveDoc({content: nextText})}
               onStatsChange={setStats}
               onHistoryStateChange={(u, r) => {
@@ -1075,7 +1117,7 @@ export default function App() {
               docName={activeDoc.name}
               content={activeDoc.content}
               language={activeDoc.language}
-              theme={settings.theme}
+              theme={resolvedTheme}
               onOpenPrintPreview={() => setShowPrintPreview(true)}
             />
           </section>

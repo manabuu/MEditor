@@ -104,7 +104,7 @@ export const ApkGuideModal: React.FC<ApkGuideModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 pt-safe pb-safe sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label="Androidインストール・APK作成手順"

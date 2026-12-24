@@ -19,6 +19,8 @@ export type LineEnding = 'LF' | 'CRLF' | 'CR';
 
 export type EditorTheme = 'light' | 'dark' | 'sepia';
 
+export type ThemePreference = 'system' | EditorTheme;
+
 export type ViewMode = 'editor' | 'split' | 'preview';
 
 export interface FontOption {
@@ -62,7 +64,7 @@ export const FONT_OPTIONS: FontOption[] = [
 ];
 
 export interface EditorSettings {
-  theme: EditorTheme;
+  theme: ThemePreference;
   fontId: string;
   fontSize: number;
   lineHeight: number;
@@ -116,7 +118,7 @@ export interface CursorStats {
 }
 
 export const DEFAULT_SETTINGS: EditorSettings = {
-  theme: 'light',
+  theme: 'system',
   fontId: 'jetbrains-mono',
   fontSize: 14,
   lineHeight: 1.6,

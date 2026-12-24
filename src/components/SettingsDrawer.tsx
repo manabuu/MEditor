@@ -13,8 +13,8 @@ import {
   type CursorStats,
   type EditorDocument,
   type EditorSettings,
-  type EditorTheme,
   type LanguageId,
+  type ThemePreference,
 } from '../types/editor';
 import {LANGUAGES} from '../lib/languages';
 import {formatBytes} from '../lib/encoding';
@@ -90,7 +90,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     'flex min-h-[40px] cursor-pointer items-center justify-center rounded-lg border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-stretch sm:justify-end">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 pt-safe pb-safe sm:items-stretch sm:justify-end">
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
       <aside
         className="relative flex max-h-[88dvh] w-full flex-col rounded-t-2xl border shadow-2xl sm:h-full sm:max-h-full sm:max-w-sm sm:rounded-none sm:border-y-0 sm:border-r-0"
@@ -165,19 +165,20 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   <SunMoon className="h-3.5 w-3.5" />
                   <span>テーマ</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-4 gap-1.5">
                   {(
                     [
+                      ['system', '端末連動'],
                       ['light', 'ライト'],
                       ['dark', 'ダーク'],
                       ['sepia', 'セピア'],
-                    ] as Array<[EditorTheme, string]>
+                    ] as Array<[ThemePreference, string]>
                   ).map(([val, label]) => (
                     <button
                       key={val}
                       type="button"
                       onClick={() => onUpdateSettings({theme: val})}
-                      className="h-9 cursor-pointer rounded-lg border text-xs font-medium transition-colors"
+                      className="h-9 cursor-pointer whitespace-nowrap rounded-lg border px-1 text-xs font-medium transition-colors"
                       style={{
                         borderColor: settings.theme === val ? 'var(--accent)' : 'var(--border-subtle)',
                         backgroundColor: settings.theme === val ? 'var(--accent-soft)' : 'var(--bg-canvas)',

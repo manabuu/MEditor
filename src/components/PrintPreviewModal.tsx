@@ -1,10 +1,18 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import hljs from 'highlight.js';
-import {Printer, X} from 'lucide-react';
+import {Maximize2, Minimize2, Printer, X} from 'lucide-react';
 import type {EditorDocument, PrintSettings} from '../types/editor';
 import {getLanguageMeta} from '../lib/languages';
 import {MarkdownPreview} from './MarkdownPreview';
+
+declare global {
+  interface Window {
+    AndroidPrint?: {
+      printHtml: (html: string, jobName: string, paperSize: string, orientation: string) => void;
+    };
+  }
+}
 
 interface PrintPreviewModalProps {
   doc: EditorDocument;
@@ -18,6 +26,8 @@ const PAPER_MM: Record<PrintSettings['paperSize'], {w: number; h: number}> = {
   B5: {w: 182, h: 257},
   Letter: {w: 215.9, h: 279.4},
 };
+
+const MM_TO_PX = 3.7795275591;
 
 function escapeHtml(str: string): string {
   return str
@@ -34,7 +44,6 @@ function highlightCodeLines(code: string, hljsLang: string, colorSyntax: boolean
     const highlighted = hljs.getLanguage(hljsLang)
       ? hljs.highlight(code, {language: hljsLang}).value
       : hljs.highlightAuto(code).value;
-    // Preserve balanced spans across line splits cleanly
     const rawLines = highlighted.split('\n');
     const openStack: string[] = [];
     return rawLines.map((line) => {
@@ -56,6 +65,100 @@ function highlightCodeLines(code: string, hljsLang: string, colorSyntax: boolean
   }
 }
 
+function buildStandalonePrintHtml(
+  bodyHtml: string,
+  title: string,
+  settings: PrintSettings
+): string {
+  const colorCss = settings.colorSyntax
+    ? `
+      .hljs-keyword, .hljs-selector-tag, .hljs-title.class_ { color: #b4236f; }
+      .hljs-string, .hljs-regexp, .hljs-addition { color: #1a7a42; }
+      .hljs-number, .hljs-literal, .hljs-symbol, .hljs-attr { color: #b25000; }
+      .hljs-comment, .hljs-quote { color: #6e7781; font-style: italic; }
+      .hljs-title.function_, .hljs-function, .hljs-section { color: #2052c7; }
+      .hljs-type, .hljs-built_in, .hljs-variable { color: #6f42c1; }
+      .hljs-tag, .hljs-name { color: #176963; }
+    `
+    : `* { color: #111111 !important; background: transparent !important; }`;
+
+  return `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<title>${escapeHtml(title)}</title>
+<style>
+  @page {
+    size: ${settings.paperSize} ${settings.orientation};
+    margin: 12mm;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #111111;
+    font-size: ${settings.fontSizePt}pt;
+    line-height: 1.55;
+    font-family: ${
+      settings.mode === 'rendered'
+        ? '"Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif'
+        : 'ui-monospace, "Noto Sans Mono CJK JP", Menlo, Consolas, monospace'
+    };
+  }
+  .print-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12pt;
+    border-bottom: 0.75pt solid #888888;
+    padding-bottom: 4pt;
+    margin-bottom: 9pt;
+    font-size: 8.5pt;
+    color: #444444;
+  }
+  .print-line {
+    display: flex;
+    align-items: flex-start;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    white-space: ${settings.wrapLines ? 'pre-wrap' : 'pre'};
+    word-break: ${settings.wrapLines ? 'break-word' : 'normal'};
+    overflow-wrap: ${settings.wrapLines ? 'anywhere' : 'normal'};
+  }
+  .print-ln {
+    flex-shrink: 0;
+    text-align: right;
+    color: #888888;
+    margin-right: 10pt;
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .print-code {
+    flex: 1;
+    min-width: 0;
+  }
+  .md-preview h1 { font-size: 1.65em; border-bottom: 0.75pt solid #cccccc; padding-bottom: 3pt; margin: 0.5em 0 0.45em; }
+  .md-preview h2 { font-size: 1.35em; border-bottom: 0.75pt solid #dddddd; padding-bottom: 2pt; margin: 1.1em 0 0.4em; }
+  .md-preview h3 { font-size: 1.12em; margin: 1em 0 0.35em; }
+  .md-preview p { margin: 0.55em 0; }
+  .md-preview ul, .md-preview ol { margin: 0.5em 0; padding-left: 1.5em; }
+  .md-preview pre { background: #f4f5f7; border: 0.75pt solid #dddddd; border-radius: 4pt; padding: 8pt; white-space: ${settings.wrapLines ? 'pre-wrap' : 'pre'}; overflow-wrap: anywhere; }
+  .md-preview code { background: #f4f5f7; padding: 1pt 3pt; border-radius: 2pt; font-family: ui-monospace, monospace; font-size: 0.9em; }
+  .md-preview pre code { background: transparent; padding: 0; }
+  .md-preview blockquote { margin: 0.8em 0; padding: 6pt 10pt; background: #f7f7f7; border: 0.75pt solid #dddddd; border-radius: 4pt; color: #333333; }
+  .md-preview table { width: 100%; border-collapse: collapse; margin: 0.8em 0; font-size: 0.92em; }
+  .md-preview th, .md-preview td { border: 0.75pt solid #cccccc; padding: 4pt 6pt; text-align: left; }
+  .md-preview th { background: #f2f2f2; }
+  .mermaid-block { margin: 0.8em 0; padding: 8pt; border: 0.75pt solid #dddddd; border-radius: 4pt; text-align: center; break-inside: avoid; }
+  .mermaid-block svg { max-width: 100%; height: auto; }
+  ${colorCss}
+</style>
+</head>
+<body>${bodyHtml}</body>
+</html>`;
+}
+
 export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
   doc,
   printSettings,
@@ -63,12 +166,25 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
   onClose,
 }) => {
   const [portalEl, setPortalEl] = useState<HTMLDivElement | null>(null);
+  const [fitToWidth, setFitToWidth] = useState(true);
+  const [viewportWidth, setViewportWidth] = useState(360);
+  const [paperHeightPx, setPaperHeightPx] = useState(1123);
+  const [printNotice, setPrintNotice] = useState<string | null>(null);
+
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const paperRef = useRef<HTMLDivElement | null>(null);
+
   const langMeta = getLanguageMeta(doc.language);
   const canRenderMode = doc.language === 'markdown';
 
   const paper = PAPER_MM[printSettings.paperSize];
   const pageWidthMm = printSettings.orientation === 'landscape' ? paper.h : paper.w;
   const pageHeightMm = printSettings.orientation === 'landscape' ? paper.w : paper.h;
+
+  // Real paper pixel dimensions at 96dpi (so preview matches actual printed A4/B5/Letter wraps!)
+  const paperWidthPx = Math.round(pageWidthMm * MM_TO_PX);
+  const paperMinHeightPx = Math.round(pageHeightMm * MM_TO_PX);
+  const paperMarginPx = Math.round(12 * MM_TO_PX);
 
   const lines = useMemo(
     () => highlightCodeLines(doc.content, langMeta.hljs, printSettings.colorSyntax),
@@ -81,13 +197,41 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
     return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }, []);
 
+  // Measure preview viewport to compute true-to-scale fit ratio
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const measure = () => {
+      const style = getComputedStyle(el);
+      const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      setViewportWidth(Math.max(200, el.clientWidth - padX));
+    };
+    measure();
+    const obs = new ResizeObserver(measure);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  // Measure actual rendered paper height so the scaled wrapper reserves exact scroll height
+  useEffect(() => {
+    const el = paperRef.current;
+    if (!el) return;
+    const measure = () => setPaperHeightPx(el.scrollHeight || paperMinHeightPx);
+    measure();
+    const obs = new ResizeObserver(measure);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [paperMinHeightPx, lines, printSettings]);
+
+  const scale = fitToWidth ? Math.min(1, viewportWidth / paperWidthPx) : 1;
+
   // Estimated page count based on line height and wrap
   const estimatedPages = useMemo(() => {
     const printableHeightMm = pageHeightMm - 24 - (printSettings.showHeader ? 10 : 0);
     const lineHeightMm = printSettings.fontSizePt * 0.3528 * 1.55;
     const linesPerPage = Math.max(10, Math.floor(printableHeightMm / lineHeightMm));
     if (printSettings.mode === 'rendered' && canRenderMode) {
-      return Math.max(1, Math.ceil(doc.content.length / 1800));
+      return Math.max(1, Math.ceil(paperHeightPx / Math.max(1, paperMinHeightPx)));
     }
     if (!printSettings.wrapLines) {
       return Math.max(1, Math.ceil(lines.length / linesPerPage));
@@ -106,7 +250,7 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
       visualLines += Math.max(1, Math.ceil(approxUnits / charsPerLine));
     }
     return Math.max(1, Math.ceil(visualLines / linesPerPage));
-  }, [doc.content, lines.length, pageHeightMm, pageWidthMm, printSettings, canRenderMode]);
+  }, [doc.content, lines.length, pageHeightMm, pageWidthMm, printSettings, canRenderMode, paperHeightPx, paperMinHeightPx]);
 
   // Mount portal container for @media print
   useEffect(() => {
@@ -129,12 +273,42 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
   }, [printSettings.paperSize, printSettings.orientation]);
 
   const handlePrint = () => {
+    // 1. Native Android Capacitor PrintManager bridge (fixes window.print() being a no-op in Android WebView!)
+    if (window.AndroidPrint && typeof window.AndroidPrint.printHtml === 'function') {
+      const renderedNode = paperRef.current;
+      const bodyHtml = renderedNode ? renderedNode.innerHTML : '';
+      const fullHtml = buildStandalonePrintHtml(bodyHtml, doc.name, printSettings);
+      try {
+        window.AndroidPrint.printHtml(
+          fullHtml,
+          doc.name,
+          printSettings.paperSize,
+          printSettings.orientation
+        );
+        return;
+      } catch {
+        // fall through to window.print
+      }
+    }
+
+    // 2. Standard Browser / PWA printing
     const portal = document.getElementById('fude-print-portal');
     if (portal) {
       portal.className = printSettings.colorSyntax ? '' : 'print-mono';
       portal.style.setProperty('--print-size', `${printSettings.fontSizePt}pt`);
     }
-    window.print();
+
+    try {
+      window.print();
+      const ua = navigator.userAgent.toLowerCase();
+      if (ua.includes('; wv') || ua.includes('capacitor')) {
+        setPrintNotice(
+          'お使いの古いAPK版では印刷機能が未接続です。最新APKへ更新するか「HTML保存」で印刷してください。'
+        );
+      }
+    } catch {
+      setPrintNotice('この環境では印刷ダイアログを開けませんでした。');
+    }
   };
 
   const renderPaperBody = (forPrint: boolean) => (
@@ -180,14 +354,14 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
             >
               {printSettings.showLineNumbers && (
                 <span
-                  className="mr-3 inline-block shrink-0 select-none text-right tabular-nums text-gray-400"
+                  className="print-ln mr-3 inline-block shrink-0 select-none text-right tabular-nums text-gray-400"
                   style={{minWidth: `${Math.max(2, String(lines.length).length) * 0.68}em`}}
                 >
                   {idx + 1}
                 </span>
               )}
               <span
-                className={`min-w-0 flex-1 ${printSettings.colorSyntax ? '' : 'text-[#111111]'}`}
+                className={`print-code min-w-0 flex-1 ${printSettings.colorSyntax ? '' : 'text-[#111111]'}`}
                 dangerouslySetInnerHTML={{__html: lineHtml || '&nbsp;'}}
               />
             </div>
@@ -200,7 +374,7 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex flex-col"
+        className="fixed inset-0 z-50 flex flex-col pt-safe pb-safe"
         style={{backgroundColor: 'var(--bg-canvas)'}}
         role="dialog"
         aria-modal="true"
@@ -208,13 +382,13 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
       >
         {/* Top bar */}
         <div
-          className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-3 sm:px-4"
+          className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3 sm:px-4"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="min-w-0 flex items-baseline gap-2.5">
+          <div className="min-w-0 flex items-baseline gap-2">
             <h2 className="truncate text-sm font-semibold" style={{color: 'var(--text-primary)'}}>
               印刷プレビュー
             </h2>
@@ -222,7 +396,21 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
               {doc.name} · {printSettings.paperSize} {printSettings.orientation === 'portrait' ? '縦' : '横'} · 約 {estimatedPages} ページ
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setFitToWidth((v) => !v)}
+              title={fitToWidth ? '等倍表示に切替' : '全体表示に切替'}
+              className="flex h-9 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-canvas)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              {fitToWidth ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{fitToWidth ? '等倍' : '全体'}</span>
+            </button>
             <button
               type="button"
               onClick={handlePrint}
@@ -362,23 +550,53 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
           </label>
         </div>
 
-        {/* Paper preview canvas */}
-        <div className="min-h-0 flex-1 overflow-auto p-4 thin-scrollbar sm:p-8">
+        {printNotice && (
+          <div
+            className="shrink-0 border-b px-4 py-2 text-xs"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {printNotice}
+          </div>
+        )}
+
+        {/* True-to-scale paper preview canvas */}
+        <div
+          ref={canvasRef}
+          className="min-h-0 flex-1 overflow-auto p-3 thin-scrollbar sm:p-6"
+        >
           <div className="mx-auto flex flex-col items-center">
             <div
-              className={`w-full rounded-sm border border-gray-300 bg-white shadow-lg ${
-                printSettings.wrapLines ? 'overflow-hidden' : 'overflow-x-auto'
-              }`}
+              className="relative"
               style={{
-                maxWidth: `${pageWidthMm * 3.78}px`,
-                minHeight: `${Math.min(pageHeightMm * 2.1, 640)}px`,
-                padding: 'clamp(16px, 4.5vw, 44px)',
+                width: `${Math.round(paperWidthPx * scale)}px`,
+                height: `${Math.round(Math.max(paperHeightPx, paperMinHeightPx) * scale)}px`,
               }}
             >
-              {renderPaperBody(false)}
+              <div
+                ref={paperRef}
+                className={`rounded-sm border border-gray-300 bg-white shadow-lg ${
+                  printSettings.wrapLines ? 'overflow-hidden' : 'overflow-x-auto'
+                }`}
+                style={{
+                  width: `${paperWidthPx}px`,
+                  minHeight: `${paperMinHeightPx}px`,
+                  padding: `${paperMarginPx}px`,
+                  transform: `scale(${scale})`,
+                  transformOrigin: 'top left',
+                }}
+              >
+                {renderPaperBody(false)}
+              </div>
             </div>
-            <p className="mt-3 text-xs tabular-nums" style={{color: 'var(--text-muted)'}}>
-              推定ページ数: 約 {estimatedPages} ページ（端末の印刷ダイアログでPDF保存またはプリンター出力が可能）
+
+            <p className="mt-3 max-w-lg text-center text-xs leading-relaxed tabular-nums" style={{color: 'var(--text-muted)'}}>
+              {printSettings.paperSize}（{printSettings.orientation === 'portrait' ? '縦' : '横'}）実寸比率で縮小表示（{Math.round(scale * 100)}%）· 推定 約 {estimatedPages} ページ
+              <br />
+              実際の印刷では指定した文字サイズ（<strong>{printSettings.fontSizePt}pt</strong>）で用紙に印刷されます。
             </p>
           </div>
         </div>

@@ -90,6 +90,7 @@ interface CodeEditorProps {
   encoding: FileEncoding;
   lineEnding: LineEnding;
   settings: EditorSettings;
+  resolvedTheme: EditorTheme;
   onContentChange: (newContent: string) => void;
   onStatsChange: (stats: CursorStats) => void;
   onHistoryStateChange: (canUndo: boolean, canRedo: boolean) => void;
@@ -133,6 +134,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     encoding,
     lineEnding,
     settings,
+    resolvedTheme,
     onContentChange,
     onStatsChange,
     onHistoryStateChange,
@@ -324,7 +326,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     if (!hostRef.current) return;
     const state = EditorState.create({
       doc: content,
-      extensions: buildExtensions(language, settings.theme, settings, lineEnding),
+      extensions: buildExtensions(language, resolvedTheme, settings, lineEnding),
     });
     statesRef.current.set(docId, state);
     const view = new EditorView({
@@ -377,7 +379,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         ? existing
         : EditorState.create({
             doc: content,
-            extensions: buildExtensions(language, settings.theme, settings, lineEnding),
+            extensions: buildExtensions(language, resolvedTheme, settings, lineEnding),
           });
       lastContentRef.current = nextState.doc.toString();
       view.setState(nextState);
@@ -386,7 +388,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       view.dispatch({
         effects: [
           compartments.language.reconfigure(getCodeMirrorLanguage(language)),
-          compartments.theme.reconfigure(buildSyntaxTheme(settings.theme)),
+          compartments.theme.reconfigure(buildSyntaxTheme(resolvedTheme)),
           compartments.wrap.reconfigure(settings.wordWrap ? EditorView.lineWrapping : []),
           compartments.lineNumbers.reconfigure(settings.showLineNumbers ? [lineNumbers(), foldGutter()] : []),
           compartments.whitespace.reconfigure(
@@ -444,7 +446,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     view.dispatch({
       effects: [
         compartments.language.reconfigure(getCodeMirrorLanguage(language)),
-        compartments.theme.reconfigure(buildSyntaxTheme(settings.theme)),
+        compartments.theme.reconfigure(buildSyntaxTheme(resolvedTheme)),
         compartments.wrap.reconfigure(settings.wordWrap ? EditorView.lineWrapping : []),
         compartments.lineNumbers.reconfigure(settings.showLineNumbers ? [lineNumbers(), foldGutter()] : []),
         compartments.whitespace.reconfigure(
@@ -480,7 +482,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     language,
     lineEnding,
     encoding,
-    settings.theme,
+    resolvedTheme,
     settings.fontId,
     settings.fontSize,
     settings.lineHeight,
@@ -683,7 +685,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       if (targetDocId === currentDocIdRef.current && viewRef.current) {
         const fresh = EditorState.create({
           doc: newContent,
-          extensions: buildExtensions(language, settings.theme, settings, lineEnding),
+          extensions: buildExtensions(language, resolvedTheme, settings, lineEnding),
         });
         lastContentRef.current = newContent;
         viewRef.current.setState(fresh);
