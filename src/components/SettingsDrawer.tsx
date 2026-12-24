@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {
   Clock,
   Lock,
+  RotateCcw,
   Sparkles,
   SunMoon,
   X,
@@ -38,6 +39,7 @@ interface SettingsDrawerProps {
       | 'formatJson'
       | 'insertTimestamp'
   ) => void;
+  onRestoreSamples: () => void;
   onClose: () => void;
 }
 
@@ -50,6 +52,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onLanguageChange,
   onGoToLine,
   onTextAction,
+  onRestoreSamples,
   onClose,
 }) => {
   const [lineInput, setLineInput] = useState(String(stats.line));
@@ -497,6 +500,22 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     </div>
                   ))}
                 </dl>
+              </section>
+
+              {/* Starter samples recovery */}
+              <section className="border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRestoreSamples();
+                    onClose();
+                  }}
+                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>サンプルファイルを復元</span>
+                </button>
               </section>
             </div>
           )}

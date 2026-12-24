@@ -1,5 +1,7 @@
 import type {EditorDocument} from '../types/editor';
 
+export const SAMPLES_VERSION = 2;
+
 const WELCOME_MD = `# MEditor へようこそ
 
 Android端末での編集・閲覧・印刷を快適に行えるテキスト＆コードエディタです。画面上部のタブで表示を切り替えられます。

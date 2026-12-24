@@ -4,6 +4,7 @@ import {
   FolderOpen,
   Lock,
   Printer,
+  RotateCcw,
   Save,
   SaveAll,
   Search,
@@ -24,7 +25,7 @@ import {
   type PrintSettings,
   type ViewMode,
 } from './types/editor';
-import {createStarterDocuments} from './lib/samples';
+import {createStarterDocuments, SAMPLES_VERSION} from './lib/samples';
 import {
   decodeBytes,
   detectEncoding,
@@ -57,6 +58,7 @@ const STORAGE_DOCS_KEY = 'fudeedit.docs.v1';
 const STORAGE_ACTIVE_KEY = 'fudeedit.active.v1';
 const STORAGE_SETTINGS_KEY = 'fudeedit.settings.v1';
 const STORAGE_PRINT_KEY = 'fudeedit.print.v1';
+const STORAGE_SAMPLES_VERSION_KEY = 'fudeedit.samplesVersion.v1';
 
 interface FileSystemWritable {
   write: (data: Blob | Uint8Array | string) => Promise<void>;
@@ -76,7 +78,24 @@ function loadInitialDocs(): EditorDocument[] {
     const raw = localStorage.getItem(STORAGE_DOCS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as EditorDocument[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const savedVersion = Number(localStorage.getItem(STORAGE_SAMPLES_VERSION_KEY) ?? '1');
+        if (savedVersion < SAMPLES_VERSION) {
+          const latestWelcome = createStarterDocuments().find((d) => d.id === 'doc-welcome');
+          if (latestWelcome) {
+            return parsed.map((d) =>
+              d.id === 'doc-welcome' && d.content === d.savedContent
+                ? {
+                    ...d,
+                    content: latestWelcome.content,
+                    savedContent: latestWelcome.savedContent,
+                  }
+                : d
+            );
+          }
+        }
+        return parsed;
+      }
     }
   } catch {
     // ignore storage errors
@@ -280,6 +299,7 @@ export default function App() {
       try {
         localStorage.setItem(STORAGE_DOCS_KEY, JSON.stringify(docs));
         localStorage.setItem(STORAGE_ACTIVE_KEY, activeId);
+        localStorage.setItem(STORAGE_SAMPLES_VERSION_KEY, String(SAMPLES_VERSION));
       } catch {
         // quota exceeded fallback
       }
@@ -471,6 +491,21 @@ export default function App() {
     setActiveId(newId);
     showToast('新規ファイルを作成しました');
   }, [docs.length, showToast]);
+
+  // Restore closed starter sample documents (preserves existing edits)
+  const handleRestoreSamples = useCallback(() => {
+    setShowFileMenu(false);
+    const starters = createStarterDocuments();
+    const existingIds = new Set(docs.map((d) => d.id));
+    const missing = starters.filter((s) => !existingIds.has(s.id));
+    if (missing.length === 0) {
+      showToast('サンプルファイルはすべて開いています');
+      return;
+    }
+    setDocs((prev) => [...prev, ...missing]);
+    setActiveId(missing[0].id);
+    showToast(`サンプルを復元しました: ${missing.map((m) => m.name).join(', ')}`);
+  }, [docs, showToast]);
 
   // Close tab
   const handleCloseTab = (id: string, e: React.MouseEvent) => {
@@ -830,6 +865,15 @@ export default function App() {
                 >
                   <SaveAll className="h-4 w-4" />
                   名前を付けて保存
+                </button>
+                <div className="my-1 border-t" style={{borderColor: 'var(--border-subtle)'}} />
+                <button
+                  type="button"
+                  onClick={handleRestoreSamples}
+                  className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-3 text-left text-xs hover:bg-[var(--bg-hover)]"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  サンプルを復元
                 </button>
               </div>
             )}
@@ -1326,6 +1370,7 @@ export default function App() {
           onLanguageChange={(lang: LanguageId) => updateActiveDoc({language: lang})}
           onGoToLine={(ln) => getActiveEditor()?.goToLine(ln)}
           onTextAction={handleTextAction}
+          onRestoreSamples={handleRestoreSamples}
           onClose={() => setShowSettings(false)}
         />
       )}
