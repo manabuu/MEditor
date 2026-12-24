@@ -17,6 +17,7 @@ import {
   DEFAULT_SETTINGS,
   type CursorStats,
   type CustomFontMeta,
+  type DocViewState,
   type EditorDocument,
   type EditorSettings,
   type EditorTheme,
@@ -24,6 +25,7 @@ import {
   type LanguageId,
   type LineEnding,
   type PrintSettings,
+  type SessionSnapshot,
   type ViewMode,
 } from './types/editor';
 import {createStarterDocuments, SAMPLES_VERSION} from './lib/samples';
@@ -64,6 +66,7 @@ import {UnsavedChangesModal} from './components/UnsavedChangesModal';
 
 const STORAGE_DOCS_KEY = 'fudeedit.docs.v1';
 const STORAGE_ACTIVE_KEY = 'fudeedit.active.v1';
+const STORAGE_SESSION_KEY = 'fudeedit.session.v1';
 const STORAGE_SETTINGS_KEY = 'fudeedit.settings.v1';
 const STORAGE_PRINT_KEY = 'fudeedit.print.v2';
 const STORAGE_SAMPLES_VERSION_KEY = 'fudeedit.samplesVersion.v1';
@@ -81,34 +84,142 @@ interface WakeLockSentinelLike {
   release: () => Promise<void>;
 }
 
-function loadInitialDocs(): EditorDocument[] {
+function isEmptyUntitledDoc(doc: EditorDocument): boolean {
+  if (doc.content !== '' || doc.savedContent !== '') return false;
+  if (doc.isUntitled === true) return true;
+  if (doc.isUntitled === false) return false;
+  return /^untitled(?:-\d+)?\.txt$/i.test(doc.name);
+}
+
+function createEmptyUntitledDoc(): EditorDocument {
+  return {
+    id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: 'untitled.txt',
+    content: '',
+    savedContent: '',
+    language: 'plaintext',
+    encoding: 'UTF-8',
+    lineEnding: 'LF',
+    updatedAt: Date.now(),
+    isUntitled: true,
+  };
+}
+
+function getDefaultViewMode(): ViewMode {
+  if (typeof window === 'undefined') return 'split';
+  return window.innerWidth >= 820 ? 'split' : 'editor';
+}
+
+function loadInitialSession(): SessionSnapshot {
+  const fallback: SessionSnapshot = {
+    viewMode: getDefaultViewMode(),
+    splitRatio: 0.5,
+    docStates: {},
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_SESSION_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<SessionSnapshot>;
+    const validViewMode: ViewMode =
+      parsed.viewMode === 'editor' || parsed.viewMode === 'split' || parsed.viewMode === 'preview'
+        ? parsed.viewMode
+        : fallback.viewMode;
+    const rawRatio = typeof parsed.splitRatio === 'number' ? parsed.splitRatio : fallback.splitRatio;
+    const splitRatio = Math.max(0.22, Math.min(0.78, Number.isFinite(rawRatio) ? rawRatio : 0.5));
+    const docStates: Record<string, DocViewState> = {};
+    if (parsed.docStates && typeof parsed.docStates === 'object') {
+      for (const [id, st] of Object.entries(parsed.docStates)) {
+        if (
+          st &&
+          typeof st.cursorFrom === 'number' &&
+          typeof st.cursorTo === 'number' &&
+          typeof st.scrollTop === 'number' &&
+          typeof st.scrollLeft === 'number'
+        ) {
+          docStates[id] = {
+            cursorFrom: Math.max(0, Math.floor(st.cursorFrom)),
+            cursorTo: Math.max(0, Math.floor(st.cursorTo)),
+            scrollTop: Math.max(0, st.scrollTop),
+            scrollLeft: Math.max(0, st.scrollLeft),
+          };
+        }
+      }
+    }
+    return {viewMode: validViewMode, splitRatio, docStates};
+  } catch {
+    return fallback;
+  }
+}
+
+function loadInitialAppState(): {
+  docs: EditorDocument[];
+  activeId: string;
+  session: SessionSnapshot;
+} {
+  const session = loadInitialSession();
+  let docs: EditorDocument[] | null = null;
+
   try {
     const raw = localStorage.getItem(STORAGE_DOCS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as EditorDocument[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
+    if (raw !== null) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
         const savedVersion = Number(localStorage.getItem(STORAGE_SAMPLES_VERSION_KEY) ?? '1');
-        if (savedVersion < SAMPLES_VERSION) {
-          const latestWelcome = createStarterDocuments().find((d) => d.id === 'doc-welcome');
-          if (latestWelcome) {
-            return parsed.map((d) =>
-              d.id === 'doc-welcome' && d.content === d.savedContent
-                ? {
-                    ...d,
-                    content: latestWelcome.content,
-                    savedContent: latestWelcome.savedContent,
-                  }
-                : d
-            );
-          }
-        }
-        return parsed;
+        const latestWelcome =
+          savedVersion < SAMPLES_VERSION
+            ? createStarterDocuments().find((d) => d.id === 'doc-welcome')
+            : undefined;
+        const normalized = (parsed as EditorDocument[]).map((d) =>
+          latestWelcome && d.id === 'doc-welcome' && d.content === d.savedContent
+            ? {
+                ...d,
+                content: latestWelcome.content,
+                savedContent: latestWelcome.savedContent,
+              }
+            : d
+        );
+        const restorable = normalized.filter((d) => !isEmptyUntitledDoc(d));
+        docs = restorable.length > 0 ? restorable : [createEmptyUntitledDoc()];
       }
     }
   } catch {
     // ignore storage errors
   }
-  return createStarterDocuments();
+
+  if (!docs) {
+    docs = createStarterDocuments();
+  }
+
+  const savedActiveId = (() => {
+    try {
+      return localStorage.getItem(STORAGE_ACTIVE_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  const activeId =
+    savedActiveId && docs.some((d) => d.id === savedActiveId) ? savedActiveId : docs[0].id;
+  const activeDoc = docs.find((d) => d.id === activeId) ?? docs[0];
+  const validViewMode: ViewMode =
+    session.viewMode === 'preview' && activeDoc.language !== 'markdown'
+      ? 'editor'
+      : session.viewMode;
+
+  const validIds = new Set(docs.map((d) => d.id));
+  const prunedDocStates: Record<string, DocViewState> = {};
+  for (const [id, st] of Object.entries(session.docStates)) {
+    if (validIds.has(id)) prunedDocStates[id] = st;
+  }
+
+  return {
+    docs,
+    activeId,
+    session: {
+      ...session,
+      viewMode: validViewMode,
+      docStates: prunedDocStates,
+    },
+  };
 }
 
 function loadInitialSettings(): EditorSettings {
@@ -163,13 +274,14 @@ function downloadBlob(bytes: Uint8Array, filename: string) {
 }
 
 export default function App() {
-  const [docs, setDocs] = useState<EditorDocument[]>(loadInitialDocs);
-  const [activeId, setActiveId] = useState<string>(() => {
-    const initial = loadInitialDocs();
-    const savedId = localStorage.getItem(STORAGE_ACTIVE_KEY);
-    if (savedId && initial.some((d) => d.id === savedId)) return savedId;
-    return initial[0].id;
-  });
+  const initialAppRef = useRef<ReturnType<typeof loadInitialAppState> | null>(null);
+  if (!initialAppRef.current) {
+    initialAppRef.current = loadInitialAppState();
+  }
+  const initialApp = initialAppRef.current;
+
+  const [docs, setDocs] = useState<EditorDocument[]>(() => initialApp.docs);
+  const [activeId, setActiveId] = useState<string>(() => initialApp.activeId);
   const [settings, setSettings] = useState<EditorSettings>(loadInitialSettings);
   const [printSettings, setPrintSettings] = useState<PrintSettings>(loadInitialPrintSettings);
   const [customFonts, setCustomFonts] = useState<CustomFontMeta[]>([]);
@@ -183,11 +295,8 @@ export default function App() {
     if (typeof window === 'undefined') return true;
     return window.innerWidth >= window.innerHeight;
   });
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    if (typeof window === 'undefined') return 'split';
-    return window.innerWidth >= 820 ? 'split' : 'editor';
-  });
-  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => initialApp.session.viewMode);
+  const [splitRatio, setSplitRatio] = useState<number>(() => initialApp.session.splitRatio);
 
   // Editor state & modals
   const [showFind, setShowFind] = useState(false);
@@ -231,6 +340,15 @@ export default function App() {
   const rawBytesRef = useRef<Map<string, Uint8Array>>(new Map());
   const toastTimerRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const viewStatesRef = useRef<Record<string, DocViewState>>(initialApp.session.docStates);
+  const docsRef = useRef<EditorDocument[]>(docs);
+  const activeIdRef = useRef<string>(activeId);
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  const splitRatioRef = useRef<number>(splitRatio);
+  docsRef.current = docs;
+  activeIdRef.current = activeId;
+  viewModeRef.current = viewMode;
+  splitRatioRef.current = splitRatio;
 
   const pwa = usePWAInstall();
 
@@ -367,19 +485,65 @@ export default function App() {
     }
   }, [resolvedTheme]);
 
-  // Persist docs & settings cleanly in localStorage
+  const getInitialViewState = useCallback((docId: string) => viewStatesRef.current[docId], []);
+
+  const handleViewStateChange = useCallback((docId: string, state: DocViewState) => {
+    viewStatesRef.current[docId] = state;
+  }, []);
+
+  const persistSessionNow = useCallback(() => {
+    const currentActiveId = activeIdRef.current;
+    if (currentActiveId && editorRef.current) {
+      viewStatesRef.current[currentActiveId] = editorRef.current.getViewSnapshot();
+    }
+
+    const docsToSave = docsRef.current.filter((d) => !isEmptyUntitledDoc(d));
+    const activeToSave = docsToSave.some((d) => d.id === currentActiveId)
+      ? currentActiveId
+      : docsToSave[0]?.id ?? '';
+
+    const validIds = new Set(docsToSave.map((d) => d.id));
+    const prunedDocStates: Record<string, DocViewState> = {};
+    for (const [id, st] of Object.entries(viewStatesRef.current)) {
+      if (validIds.has(id)) prunedDocStates[id] = st;
+    }
+
+    try {
+      localStorage.setItem(STORAGE_DOCS_KEY, JSON.stringify(docsToSave));
+      localStorage.setItem(STORAGE_ACTIVE_KEY, activeToSave);
+      localStorage.setItem(STORAGE_SAMPLES_VERSION_KEY, String(SAMPLES_VERSION));
+      const snapshot: SessionSnapshot = {
+        viewMode: viewModeRef.current,
+        splitRatio: splitRatioRef.current,
+        docStates: prunedDocStates,
+      };
+      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(snapshot));
+    } catch {
+      // quota exceeded fallback
+    }
+  }, []);
+
+  // Persist docs & session state cleanly in localStorage (debounced + immediate flush on exit)
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_DOCS_KEY, JSON.stringify(docs));
-        localStorage.setItem(STORAGE_ACTIVE_KEY, activeId);
-        localStorage.setItem(STORAGE_SAMPLES_VERSION_KEY, String(SAMPLES_VERSION));
-      } catch {
-        // quota exceeded fallback
-      }
+      persistSessionNow();
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [docs, activeId]);
+  }, [docs, activeId, viewMode, splitRatio, persistSessionNow]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') persistSessionNow();
+    };
+    window.addEventListener('pagehide', persistSessionNow);
+    window.addEventListener('beforeunload', persistSessionNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', persistSessionNow);
+      window.removeEventListener('beforeunload', persistSessionNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [persistSessionNow]);
 
   useEffect(() => {
     try {
@@ -511,6 +675,7 @@ export default function App() {
         encoding: detectedEnc,
         lineEnding: detectedEol,
         updatedAt: Date.now(),
+        isUntitled: false,
       };
       rawBytesRef.current.set(newId, bytes);
       if (handle) fileHandlesRef.current.set(newId, handle);
@@ -580,6 +745,7 @@ export default function App() {
       encoding: 'UTF-8',
       lineEnding: 'LF',
       updatedAt: Date.now(),
+      isUntitled: true,
     };
     setDocs((prev) => [...prev, newDoc]);
     setActiveId(newId);
@@ -611,20 +777,11 @@ export default function App() {
     (id: string) => {
       fileHandlesRef.current.delete(id);
       rawBytesRef.current.delete(id);
+      delete viewStatesRef.current[id];
       if (docs.length === 1) {
-        const freshId = `doc-${Date.now()}`;
-        const fresh: EditorDocument = {
-          id: freshId,
-          name: 'untitled.txt',
-          content: '',
-          savedContent: '',
-          language: 'plaintext',
-          encoding: 'UTF-8',
-          lineEnding: 'LF',
-          updatedAt: Date.now(),
-        };
+        const fresh = createEmptyUntitledDoc();
         setDocs([fresh]);
-        setActiveId(freshId);
+        setActiveId(fresh.id);
         return;
       }
       const idx = docs.findIndex((d) => d.id === id);
@@ -661,7 +818,7 @@ export default function App() {
           await writable.write(bytes);
           await writable.close();
           rawBytesRef.current.set(doc.id, bytes);
-          updateDocById(doc.id, {savedContent: doc.content});
+          updateDocById(doc.id, {savedContent: doc.content, isUntitled: false});
           showToast(`「${doc.name}」を上書き保存しました (${doc.encoding})`);
           return true;
         } catch {
@@ -688,6 +845,7 @@ export default function App() {
             name: newHandle.name,
             language: nextLang,
             savedContent: doc.content,
+            isUntitled: false,
           });
           showToast(`「${newHandle.name}」を保存しました (${doc.encoding})`);
           return true;
@@ -699,7 +857,7 @@ export default function App() {
       // Fallback: direct encoded download
       downloadBlob(bytes, doc.name);
       rawBytesRef.current.set(doc.id, bytes);
-      updateDocById(doc.id, {savedContent: doc.content});
+      updateDocById(doc.id, {savedContent: doc.content, isUntitled: false});
       showToast(`「${doc.name}」を保存しました (${doc.encoding})`);
       return true;
     },
@@ -747,6 +905,7 @@ export default function App() {
           lineEnding: eol,
           language: detectLanguageFromFilename(handle.name),
           savedContent: activeDoc.content,
+          isUntitled: false,
         });
         showToast(`「${handle.name}」を保存しました (${encoding})`);
         return;
@@ -763,6 +922,7 @@ export default function App() {
       lineEnding: eol,
       language: nextLang,
       savedContent: activeDoc.content,
+      isUntitled: false,
     });
     showToast(`「${name}」を保存しました (${encoding})`);
   };
@@ -1241,6 +1401,8 @@ export default function App() {
               onFocus={() => {
                 activePaneRef.current = 'primary';
               }}
+              getInitialViewState={getInitialViewState}
+              onViewStateChange={handleViewStateChange}
               onContentChange={(nextText) => updateActiveDoc({content: nextText})}
               onStatsChange={setStats}
               onHistoryStateChange={(u, r) => {

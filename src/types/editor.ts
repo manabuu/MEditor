@@ -103,6 +103,20 @@ export interface EditorDocument {
   encoding: FileEncoding;
   lineEnding: LineEnding;
   updatedAt: number;
+  isUntitled?: boolean;
+}
+
+export interface DocViewState {
+  cursorFrom: number;
+  cursorTo: number;
+  scrollTop: number;
+  scrollLeft: number;
+}
+
+export interface SessionSnapshot {
+  viewMode: ViewMode;
+  splitRatio: number;
+  docStates: Record<string, DocViewState>;
 }
 
 export interface PrintSettings {

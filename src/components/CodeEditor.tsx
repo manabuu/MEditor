@@ -41,6 +41,7 @@ import {
 import {closeBrackets, closeBracketsKeymap} from '@codemirror/autocomplete';
 import type {
   CursorStats,
+  DocViewState,
   EditorSettings,
   EditorTheme,
   FileEncoding,
@@ -81,6 +82,7 @@ export interface CodeEditorHandle {
   replaceCurrent: () => {total: number; current: number};
   replaceAll: () => number;
   resetHistoryForDoc: (docId: string, content: string) => void;
+  getViewSnapshot: () => DocViewState;
 }
 
 interface CodeEditorProps {
@@ -99,6 +101,8 @@ interface CodeEditorProps {
   onOpenPrintShortcut: () => void;
   onFocus?: () => void;
   fontFamily?: string;
+  getInitialViewState?: (docId: string) => DocViewState | undefined;
+  onViewStateChange?: (docId: string, state: DocViewState) => void;
 }
 
 function countSearchMatches(view: EditorView): {total: number; current: number} {
@@ -128,6 +132,23 @@ function countWords(text: string): number {
   return asciiWords + cjkChars;
 }
 
+function readViewSnapshot(view: EditorView): DocViewState {
+  const sel = view.state.selection.main;
+  return {
+    cursorFrom: sel.anchor,
+    cursorTo: sel.head,
+    scrollTop: Math.max(0, view.scrollDOM.scrollTop),
+    scrollLeft: Math.max(0, view.scrollDOM.scrollLeft),
+  };
+}
+
+function clampSelection(docLength: number, viewState?: DocViewState) {
+  if (!viewState) return undefined;
+  const anchor = Math.max(0, Math.min(viewState.cursorFrom, docLength));
+  const head = Math.max(0, Math.min(viewState.cursorTo, docLength));
+  return {anchor, head};
+}
+
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
   {
     docId,
@@ -145,15 +166,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onOpenPrintShortcut,
     onFocus,
     fontFamily,
+    getInitialViewState,
+    onViewStateChange,
   },
   ref
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const statesRef = useRef<Map<string, EditorState>>(new Map());
+  const scrollPositionsRef = useRef<Map<string, {scrollTop: number; scrollLeft: number}>>(new Map());
   const currentDocIdRef = useRef<string>(docId);
   const lastContentRef = useRef<string>(content);
   const recentLocalContentsRef = useRef<string[]>([]);
+  const suppressViewEmitUntilRef = useRef<number>(0);
 
   // Latest prop refs for callbacks
   const callbacksRef = useRef({
@@ -163,6 +188,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onSaveShortcut,
     onOpenFindShortcut,
     onOpenPrintShortcut,
+    getInitialViewState,
+    onViewStateChange,
     encoding,
     lineEnding,
     language,
@@ -175,6 +202,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onSaveShortcut,
     onOpenFindShortcut,
     onOpenPrintShortcut,
+    getInitialViewState,
+    onViewStateChange,
     encoding,
     lineEnding,
     language,
@@ -296,6 +325,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       }
       if (update.docChanged || update.selectionSet) {
         emitStats(update.view);
+        if (performance.now() >= suppressViewEmitUntilRef.current) {
+          callbacksRef.current.onViewStateChange?.(
+            currentDocIdRef.current,
+            readViewSnapshot(update.view)
+          );
+        }
       }
       if (update.geometryChanged) {
         const gutters = update.view.dom.querySelector('.cm-gutters') as HTMLElement | null;
@@ -334,11 +369,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   // Mount CodeMirror once
   useEffect(() => {
     if (!hostRef.current) return;
+    const initialViewState = callbacksRef.current.getInitialViewState?.(docId);
     const state = EditorState.create({
       doc: content,
+      selection: clampSelection(content.length, initialViewState),
       extensions: buildExtensions(language, resolvedTheme, settings, lineEnding),
     });
     statesRef.current.set(docId, state);
+    if (initialViewState) {
+      scrollPositionsRef.current.set(docId, {
+        scrollTop: initialViewState.scrollTop,
+        scrollLeft: initialViewState.scrollLeft,
+      });
+    }
     const view = new EditorView({
       state,
       parent: hostRef.current,
@@ -346,12 +389,26 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     viewRef.current = view;
 
     const handleScroll = () => {
-      setRulerScrollLeft(view.scrollDOM.scrollLeft);
+      const left = view.scrollDOM.scrollLeft;
+      const top = view.scrollDOM.scrollTop;
+      setRulerScrollLeft(left);
+      if (performance.now() < suppressViewEmitUntilRef.current) return;
+      scrollPositionsRef.current.set(currentDocIdRef.current, {scrollTop: top, scrollLeft: left});
+      callbacksRef.current.onViewStateChange?.(currentDocIdRef.current, readViewSnapshot(view));
     };
     view.scrollDOM.addEventListener('scroll', handleScroll, {passive: true});
 
-    // Initial ruler measure
+    if (initialViewState && (initialViewState.scrollTop > 0 || initialViewState.scrollLeft > 0)) {
+      suppressViewEmitUntilRef.current = performance.now() + 250;
+    }
+
+    // Initial ruler measure & scroll restoration
     requestAnimationFrame(() => {
+      if (initialViewState && (initialViewState.scrollTop > 0 || initialViewState.scrollLeft > 0)) {
+        view.scrollDOM.scrollTop = initialViewState.scrollTop;
+        view.scrollDOM.scrollLeft = initialViewState.scrollLeft;
+        setRulerScrollLeft(view.scrollDOM.scrollLeft);
+      }
       const gutters = view.dom.querySelector('.cm-gutters') as HTMLElement | null;
       setGutterWidth(gutters ? gutters.offsetWidth : 0);
       setCharWidth(view.defaultCharacterWidth || 8.4);
@@ -381,18 +438,33 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     const view = viewRef.current;
     if (!view) return;
     if (docId !== currentDocIdRef.current) {
-      statesRef.current.set(currentDocIdRef.current, view.state);
+      const prevDocId = currentDocIdRef.current;
+      statesRef.current.set(prevDocId, view.state);
+      const prevSnap = readViewSnapshot(view);
+      scrollPositionsRef.current.set(prevDocId, {
+        scrollTop: prevSnap.scrollTop,
+        scrollLeft: prevSnap.scrollLeft,
+      });
+      callbacksRef.current.onViewStateChange?.(prevDocId, prevSnap);
       currentDocIdRef.current = docId;
 
       const existing = statesRef.current.get(docId);
+      const savedView = existing ? undefined : callbacksRef.current.getInitialViewState?.(docId);
+      const restoreScroll = existing
+        ? scrollPositionsRef.current.get(docId)
+        : savedView
+          ? {scrollTop: savedView.scrollTop, scrollLeft: savedView.scrollLeft}
+          : undefined;
       const nextState = existing
         ? existing
         : EditorState.create({
             doc: content,
+            selection: clampSelection(content.length, savedView),
             extensions: buildExtensions(language, resolvedTheme, settings, lineEnding),
           });
       lastContentRef.current = nextState.doc.toString();
       recentLocalContentsRef.current = [];
+      suppressViewEmitUntilRef.current = performance.now() + 200;
       view.setState(nextState);
 
       // Re-apply latest settings/language to restored state
@@ -434,6 +506,14 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       }
 
       requestAnimationFrame(() => {
+        if (restoreScroll) {
+          view.scrollDOM.scrollTop = restoreScroll.scrollTop;
+          view.scrollDOM.scrollLeft = restoreScroll.scrollLeft;
+        } else {
+          view.scrollDOM.scrollTop = 0;
+          view.scrollDOM.scrollLeft = 0;
+        }
+        setRulerScrollLeft(view.scrollDOM.scrollLeft);
         const gutters = view.dom.querySelector('.cm-gutters') as HTMLElement | null;
         setGutterWidth(gutters ? gutters.offsetWidth : 0);
         setCharWidth(view.defaultCharacterWidth || 8.4);
@@ -715,6 +795,11 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         viewRef.current.setState(fresh);
         emitStats(viewRef.current);
       }
+    },
+    getViewSnapshot: () => {
+      const view = viewRef.current;
+      if (!view) return {cursorFrom: 0, cursorTo: 0, scrollTop: 0, scrollLeft: 0};
+      return readViewSnapshot(view);
     },
   }));
 
