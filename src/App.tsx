@@ -1,17 +1,13 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  Download,
   FilePlus2,
   FolderOpen,
   Lock,
-  Moon,
   Printer,
   Save,
   SaveAll,
   Search,
   Settings2,
-  Smartphone,
-  Sun,
   WrapText,
   X,
 } from 'lucide-react';
@@ -37,7 +33,7 @@ import {
   formatBytes,
   normalizeLineEndings,
 } from './lib/encoding';
-import {detectLanguageFromFilename, getLanguageMeta, supportsPreview} from './lib/languages';
+import {detectLanguageFromFilename, getLanguageMeta} from './lib/languages';
 import {
   deduplicateLines,
   formatJsonText,
@@ -54,7 +50,6 @@ import {QuickBar} from './components/QuickBar';
 import {PreviewPane} from './components/PreviewPane';
 import {PrintPreviewModal} from './components/PrintPreviewModal';
 import {SettingsDrawer} from './components/SettingsDrawer';
-import {ApkGuideModal} from './components/ApkGuideModal';
 import {SaveAsModal} from './components/SaveAsModal';
 import {EncodingModal} from './components/EncodingModal';
 
@@ -166,7 +161,6 @@ export default function App() {
 
   const [showPrintPreview, setShowPrintPreview] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showApkGuide, setShowApkGuide] = useState(false);
   const [showSaveAs, setShowSaveAs] = useState(false);
   const [showEncoding, setShowEncoding] = useState(false);
   const [showFileMenu, setShowFileMenu] = useState(false);
@@ -187,6 +181,8 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   const editorRef = useRef<CodeEditorHandle | null>(null);
+  const secondaryEditorRef = useRef<CodeEditorHandle | null>(null);
+  const activePaneRef = useRef<'primary' | 'secondary'>('primary');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const fileHandlesRef = useRef<Map<string, FileHandleLike>>(new Map());
@@ -200,12 +196,45 @@ export default function App() {
     () => docs.find((d) => d.id === activeId) ?? docs[0],
     [docs, activeId]
   );
+  const isMarkdownDoc = activeDoc.language === 'markdown';
+
+  const getActiveEditor = useCallback(() => {
+    if (
+      activePaneRef.current === 'secondary' &&
+      viewMode === 'split' &&
+      !isMarkdownDoc &&
+      secondaryEditorRef.current
+    ) {
+      return secondaryEditorRef.current;
+    }
+    return editorRef.current;
+  }, [viewMode, isMarkdownDoc]);
+
+  // If switching away from a Markdown file while in preview-only mode, switch back to editor mode
+  useEffect(() => {
+    if (!isMarkdownDoc && viewMode === 'preview') {
+      setViewMode('editor');
+    }
+    if (isMarkdownDoc || viewMode !== 'split') {
+      activePaneRef.current = 'primary';
+    }
+  }, [isMarkdownDoc, viewMode]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
+
+  const openPrintPreview = useCallback(() => {
+    if (isMarkdownDoc) {
+      const nextMode = viewMode === 'preview' ? 'rendered' : viewMode === 'editor' ? 'source' : printSettings.mode;
+      if (nextMode !== printSettings.mode) {
+        setPrintSettings((prev) => ({...prev, mode: nextMode}));
+      }
+    }
+    setShowPrintPreview(true);
+  }, [isMarkdownDoc, viewMode, printSettings.mode]);
 
   // Listen to OS dark mode changes in real time
   useEffect(() => {
@@ -326,9 +355,16 @@ export default function App() {
   // Sync search bar query into CodeMirror
   useEffect(() => {
     if (!showFind) return;
-    const info = editorRef.current?.updateSearch(findQuery, replaceQuery, findOpts);
+    const primaryInfo = editorRef.current?.updateSearch(findQuery, replaceQuery, findOpts);
+    const secondaryInfo = secondaryEditorRef.current?.updateSearch(
+      findQuery,
+      replaceQuery,
+      findOpts
+    );
+    const info =
+      activePaneRef.current === 'secondary' && secondaryInfo ? secondaryInfo : primaryInfo;
     if (info) setMatchInfo(info);
-  }, [showFind, findQuery, replaceQuery, findOpts, activeId]);
+  }, [showFind, findQuery, replaceQuery, findOpts, activeId, viewMode]);
 
   const updateActiveDoc = useCallback(
     (patch: Partial<EditorDocument>) => {
@@ -366,7 +402,7 @@ export default function App() {
       if (handle) fileHandlesRef.current.set(newId, handle);
       setDocs((prev) => [...prev, newDoc]);
       setActiveId(newId);
-      if (supportsPreview(lang) && window.innerWidth >= 820) {
+      if (lang === 'markdown' && window.innerWidth >= 820) {
         setViewMode('split');
       }
       showToast(`「${name}」を開きました (${detectedEnc} / ${detectedEol})`);
@@ -586,6 +622,7 @@ export default function App() {
         const decoded = normalizeLineEndings(decodeBytes(raw, enc));
         updateActiveDoc({encoding: enc, content: decoded, savedContent: decoded});
         editorRef.current?.resetHistoryForDoc(activeDoc.id, decoded);
+        secondaryEditorRef.current?.resetHistoryForDoc(activeDoc.id, decoded);
         showToast(`${enc} で再読込しました`);
         return;
       }
@@ -610,12 +647,12 @@ export default function App() {
   ) => {
     if (settings.readOnly) return;
     if (action === 'insertTimestamp') {
-      editorRef.current?.insertText(getCurrentTimestamp());
+      getActiveEditor()?.insertText(getCurrentTimestamp());
       showToast('現在日時を挿入しました');
       return;
     }
 
-    const selected = editorRef.current?.getSelectedText() ?? '';
+    const selected = getActiveEditor()?.getSelectedText() ?? '';
     const useSelection = selected.length > 0;
     const source = useSelection ? selected : activeDoc.content;
 
@@ -657,7 +694,7 @@ export default function App() {
     }
 
     if (useSelection) {
-      editorRef.current?.replaceSelection(result);
+      getActiveEditor()?.replaceSelection(result);
     } else {
       updateActiveDoc({content: result});
     }
@@ -839,7 +876,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Zone 2: View mode segmented switch (Auto Landscape LR / Portrait TB split!) */}
+        {/* Zone 2: View mode segmented switch (表示 only shown for Markdown; split adapts to orientation) */}
         <div
           className="flex shrink-0 items-center rounded-lg p-0.5"
           style={{backgroundColor: 'var(--bg-chrome)'}}
@@ -847,11 +884,16 @@ export default function App() {
           aria-label="表示モード"
         >
           {(
-            [
-              ['editor', '編集'],
-              ['split', isLandscape ? '左右' : '上下'],
-              ['preview', '表示'],
-            ] as Array<[ViewMode, string]>
+            isMarkdownDoc
+              ? ([
+                  ['editor', '編集'],
+                  ['split', isLandscape ? '左右' : '上下'],
+                  ['preview', '表示'],
+                ] as Array<[ViewMode, string]>)
+              : ([
+                  ['editor', '編集'],
+                  ['split', isLandscape ? '左右' : '上下'],
+                ] as Array<[ViewMode, string]>)
           ).map(([mode, label]) => (
             <button
               key={mode}
@@ -892,52 +934,13 @@ export default function App() {
 
           <button
             type="button"
-            title={resolvedTheme === 'dark' ? 'ライトモードに切替' : 'ダークモードに切替'}
-            onClick={() =>
-              handleUpdateSettings({theme: resolvedTheme === 'dark' ? 'light' : 'dark'})
-            }
-            className={iconBtnClass}
-            style={{color: 'var(--text-secondary)'}}
-          >
-            {resolvedTheme === 'dark' ? (
-              <Sun className="h-4 w-4" />
-            ) : (
-              <Moon className="h-4 w-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
             title="印刷プレビュー (Ctrl+P)"
-            onClick={() => setShowPrintPreview(true)}
+            onClick={() => openPrintPreview()}
             className={iconBtnClass}
             style={{color: 'var(--text-secondary)'}}
           >
             <Printer className="h-4 w-4" />
           </button>
-
-          {!pwa.isInstalled && pwa.isInstallable ? (
-            <button
-              type="button"
-              onClick={pwa.install}
-              title="アプリをインストール"
-              className="hidden h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold sm:flex"
-              style={{backgroundColor: 'var(--accent)', color: 'var(--accent-text)'}}
-            >
-              <Download className="h-3.5 w-3.5" />
-              インストール
-            </button>
-          ) : (
-            <button
-              type="button"
-              title="Androidインストール・APK作成手順"
-              onClick={() => setShowApkGuide(true)}
-              className={`hidden md:flex ${iconBtnClass}`}
-              style={{color: 'var(--text-secondary)'}}
-            >
-              <Smartphone className="h-4 w-4" />
-            </button>
-          )}
 
           <button
             type="button"
@@ -1019,26 +1022,27 @@ export default function App() {
           onReplacementChange={setReplaceQuery}
           onOptionsChange={setFindOpts}
           onFindNext={() => {
-            const info = editorRef.current?.findNext();
+            const info = getActiveEditor()?.findNext();
             if (info) setMatchInfo(info);
           }}
           onFindPrev={() => {
-            const info = editorRef.current?.findPrev();
+            const info = getActiveEditor()?.findPrev();
             if (info) setMatchInfo(info);
           }}
           onReplaceOne={() => {
-            const info = editorRef.current?.replaceCurrent();
+            const info = getActiveEditor()?.replaceCurrent();
             if (info) setMatchInfo(info);
           }}
           onReplaceAll={() => {
-            const count = editorRef.current?.replaceAll() ?? 0;
+            const count = getActiveEditor()?.replaceAll() ?? 0;
             setMatchInfo({total: 0, current: 0});
             showToast(`${count} 件を置換しました`);
           }}
           onClose={() => {
             setShowFind(false);
             editorRef.current?.clearSearch();
-            editorRef.current?.focus();
+            secondaryEditorRef.current?.clearSearch();
+            getActiveEditor()?.focus();
           }}
         />
       )}
@@ -1050,7 +1054,7 @@ export default function App() {
           isLandscape ? 'flex-row' : 'flex-col'
         }`}
       >
-        {/* Editor Pane */}
+        {/* Primary Editor Pane */}
         {viewMode !== 'preview' && (
           <section
             className="min-h-0 min-w-0 overflow-hidden"
@@ -1071,6 +1075,9 @@ export default function App() {
               lineEnding={activeDoc.lineEnding}
               settings={settings}
               resolvedTheme={resolvedTheme}
+              onFocus={() => {
+                activePaneRef.current = 'primary';
+              }}
               onContentChange={(nextText) => updateActiveDoc({content: nextText})}
               onStatsChange={setStats}
               onHistoryStateChange={(u, r) => {
@@ -1079,7 +1086,7 @@ export default function App() {
               }}
               onSaveShortcut={handleSaveOverwrite}
               onOpenFindShortcut={() => setShowFind(true)}
-              onOpenPrintShortcut={() => setShowPrintPreview(true)}
+              onOpenPrintShortcut={() => openPrintPreview()}
             />
           </section>
         )}
@@ -1110,16 +1117,39 @@ export default function App() {
           </div>
         )}
 
-        {/* Preview Pane */}
+        {/* Secondary Pane: Markdown preview for .md, independent second editor pane for all other files */}
         {viewMode !== 'editor' && (
           <section className="min-h-0 min-w-0 flex-1 overflow-hidden">
-            <PreviewPane
-              docName={activeDoc.name}
-              content={activeDoc.content}
-              language={activeDoc.language}
-              theme={resolvedTheme}
-              onOpenPrintPreview={() => setShowPrintPreview(true)}
-            />
+            {isMarkdownDoc ? (
+              <PreviewPane
+                docName={activeDoc.name}
+                content={activeDoc.content}
+                theme={resolvedTheme}
+              />
+            ) : (
+              <CodeEditor
+                ref={secondaryEditorRef}
+                docId={activeDoc.id}
+                content={activeDoc.content}
+                language={activeDoc.language}
+                encoding={activeDoc.encoding}
+                lineEnding={activeDoc.lineEnding}
+                settings={settings}
+                resolvedTheme={resolvedTheme}
+                onFocus={() => {
+                  activePaneRef.current = 'secondary';
+                }}
+                onContentChange={(nextText) => updateActiveDoc({content: nextText})}
+                onStatsChange={setStats}
+                onHistoryStateChange={(u, r) => {
+                  setCanUndo(u);
+                  setCanRedo(r);
+                }}
+                onSaveShortcut={handleSaveOverwrite}
+                onOpenFindShortcut={() => setShowFind(true)}
+                onOpenPrintShortcut={() => openPrintPreview()}
+              />
+            )}
           </section>
         )}
       </main>
@@ -1131,25 +1161,25 @@ export default function App() {
           canUndo={canUndo}
           canRedo={canRedo}
           readOnly={settings.readOnly}
-          onUndo={() => editorRef.current?.undo()}
-          onRedo={() => editorRef.current?.redo()}
-          onIndent={() => editorRef.current?.indent()}
-          onDedent={() => editorRef.current?.dedent()}
+          onUndo={() => getActiveEditor()?.undo()}
+          onRedo={() => getActiveEditor()?.redo()}
+          onIndent={() => getActiveEditor()?.indent()}
+          onDedent={() => getActiveEditor()?.dedent()}
           onCut={async () => {
-            const ok = await editorRef.current?.cut();
+            const ok = await getActiveEditor()?.cut();
             showToast(ok ? '切り取りました' : '端末の長押しメニューで切り取ってください');
           }}
           onCopy={async () => {
-            const ok = await editorRef.current?.copy();
+            const ok = await getActiveEditor()?.copy();
             showToast(ok ? 'コピーしました' : '端末の長押しメニューでコピーしてください');
           }}
           onPaste={async () => {
-            const ok = await editorRef.current?.paste();
+            const ok = await getActiveEditor()?.paste();
             showToast(ok ? '貼り付けました' : 'クリップボードを読み取れませんでした');
           }}
-          onInsertText={(text) => editorRef.current?.insertText(text)}
-          onWrapSelection={(p, s, ph) => editorRef.current?.wrapSelection(p, s, ph)}
-          onPrefixLines={(p) => editorRef.current?.prefixLines(p)}
+          onInsertText={(text) => getActiveEditor()?.insertText(text)}
+          onWrapSelection={(p, s, ph) => getActiveEditor()?.wrapSelection(p, s, ph)}
+          onPrefixLines={(p) => getActiveEditor()?.prefixLines(p)}
         />
       )}
 
@@ -1291,26 +1321,12 @@ export default function App() {
           settings={settings}
           doc={activeDoc}
           stats={stats}
-          isInstallable={pwa.isInstallable}
-          isInstalled={pwa.isInstalled}
           wakeLockSupported={wakeLockSupported}
           onUpdateSettings={handleUpdateSettings}
           onLanguageChange={(lang: LanguageId) => updateActiveDoc({language: lang})}
-          onGoToLine={(ln) => editorRef.current?.goToLine(ln)}
+          onGoToLine={(ln) => getActiveEditor()?.goToLine(ln)}
           onTextAction={handleTextAction}
-          onInstallPWA={pwa.install}
-          onOpenApkGuide={() => setShowApkGuide(true)}
           onClose={() => setShowSettings(false)}
-        />
-      )}
-
-      {showApkGuide && (
-        <ApkGuideModal
-          isInstallable={pwa.isInstallable}
-          isInstalled={pwa.isInstalled}
-          isIOS={pwa.isIOS}
-          onInstallPWA={pwa.install}
-          onClose={() => setShowApkGuide(false)}
         />
       )}
 

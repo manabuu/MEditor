@@ -97,6 +97,7 @@ interface CodeEditorProps {
   onSaveShortcut: () => void;
   onOpenFindShortcut: () => void;
   onOpenPrintShortcut: () => void;
+  onFocus?: () => void;
 }
 
 function countSearchMatches(view: EditorView): {total: number; current: number} {
@@ -141,6 +142,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onSaveShortcut,
     onOpenFindShortcut,
     onOpenPrintShortcut,
+    onFocus,
   },
   ref
 ) {
@@ -708,6 +710,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
 
   return (
     <div
+      onFocusCapture={() => onFocus?.()}
       className={`flex h-full w-full flex-col overflow-hidden ${settings.showColGuide ? 'fude-col-guide' : ''}`}
       style={
         {

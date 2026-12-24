@@ -138,20 +138,26 @@ function buildStandalonePrintHtml(
     flex: 1;
     min-width: 0;
   }
+  .md-preview h1, .md-preview h2, .md-preview h3, .md-preview h4 { break-after: avoid; page-break-after: avoid; }
   .md-preview h1 { font-size: 1.65em; border-bottom: 0.75pt solid #cccccc; padding-bottom: 3pt; margin: 0.5em 0 0.45em; }
   .md-preview h2 { font-size: 1.35em; border-bottom: 0.75pt solid #dddddd; padding-bottom: 2pt; margin: 1.1em 0 0.4em; }
   .md-preview h3 { font-size: 1.12em; margin: 1em 0 0.35em; }
   .md-preview p { margin: 0.55em 0; }
   .md-preview ul, .md-preview ol { margin: 0.5em 0; padding-left: 1.5em; }
-  .md-preview pre { background: #f4f5f7; border: 0.75pt solid #dddddd; border-radius: 4pt; padding: 8pt; white-space: ${settings.wrapLines ? 'pre-wrap' : 'pre'}; overflow-wrap: anywhere; }
+  .md-preview li { margin: 0.2em 0; }
+  .md-preview li input[type="checkbox"] { margin-right: 4pt; }
+  .md-preview pre { background: #f4f5f7; border: 0.75pt solid #dddddd; border-radius: 4pt; padding: 8pt; white-space: ${settings.wrapLines ? 'pre-wrap' : 'pre'}; overflow-wrap: anywhere; break-inside: avoid; page-break-inside: avoid; }
   .md-preview code { background: #f4f5f7; padding: 1pt 3pt; border-radius: 2pt; font-family: ui-monospace, monospace; font-size: 0.9em; }
   .md-preview pre code { background: transparent; padding: 0; }
-  .md-preview blockquote { margin: 0.8em 0; padding: 6pt 10pt; background: #f7f7f7; border: 0.75pt solid #dddddd; border-radius: 4pt; color: #333333; }
-  .md-preview table { width: 100%; border-collapse: collapse; margin: 0.8em 0; font-size: 0.92em; }
+  .md-preview blockquote { margin: 0.8em 0; padding: 6pt 10pt; background: #f7f7f7; border: 0.75pt solid #dddddd; border-radius: 4pt; color: #333333; break-inside: avoid; page-break-inside: avoid; }
+  .md-preview table { width: 100%; border-collapse: collapse; margin: 0.8em 0; font-size: 0.92em; display: table !important; }
+  .md-preview tr { break-inside: avoid; page-break-inside: avoid; }
   .md-preview th, .md-preview td { border: 0.75pt solid #cccccc; padding: 4pt 6pt; text-align: left; }
   .md-preview th { background: #f2f2f2; }
-  .mermaid-block { margin: 0.8em 0; padding: 8pt; border: 0.75pt solid #dddddd; border-radius: 4pt; text-align: center; break-inside: avoid; }
-  .mermaid-block svg { max-width: 100%; height: auto; }
+  .md-preview hr { border: 0; border-top: 0.75pt solid #cccccc; margin: 12pt 0; }
+  .md-preview img { max-width: 100%; height: auto; break-inside: avoid; }
+  .mermaid-block { margin: 0.8em 0; padding: 8pt; background: #ffffff; border: 0.75pt solid #dddddd; border-radius: 4pt; text-align: center; break-inside: avoid; page-break-inside: avoid; }
+  .mermaid-block svg { max-width: 100%; height: auto; display: inline-block; }
   ${colorCss}
 </style>
 </head>
@@ -479,20 +485,38 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
           </label>
 
           {canRenderMode && (
-            <label className="flex items-center gap-1.5">
-              <span style={{color: 'var(--text-secondary)'}}>形式</span>
-              <select
-                value={printSettings.mode}
-                onChange={(e) =>
-                  onChange({...printSettings, mode: e.target.value as PrintSettings['mode']})
-                }
-                className="rounded border px-1.5 py-1 text-xs outline-none"
-                style={{backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)'}}
-              >
-                <option value="source">ソース</option>
-                <option value="rendered">Markdown整形</option>
-              </select>
-            </label>
+            <div
+              className="flex shrink-0 items-center rounded-md border p-0.5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+              role="tablist"
+              aria-label="印刷内容の形式"
+            >
+              {(
+                [
+                  ['rendered', 'Markdownプレビュー'],
+                  ['source', 'ソースコード'],
+                ] as const
+              ).map(([m, lbl]) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={printSettings.mode === m}
+                  onClick={() => onChange({...printSettings, mode: m})}
+                  className="cursor-pointer whitespace-nowrap rounded px-2 py-1 text-xs font-medium transition-colors"
+                  style={
+                    printSettings.mode === m
+                      ? {backgroundColor: 'var(--accent)', color: 'var(--accent-text)'}
+                      : {color: 'var(--text-secondary)'}
+                  }
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
           )}
 
           <label className="flex items-center gap-1.5">
@@ -519,15 +543,17 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
             <span>右端で折り返し</span>
           </label>
 
-          <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
-            <input
-              type="checkbox"
-              checked={printSettings.showLineNumbers}
-              onChange={(e) => onChange({...printSettings, showLineNumbers: e.target.checked})}
-              className="accent-[var(--accent)]"
-            />
-            <span>行番号</span>
-          </label>
+          {!(canRenderMode && printSettings.mode === 'rendered') && (
+            <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={printSettings.showLineNumbers}
+                onChange={(e) => onChange({...printSettings, showLineNumbers: e.target.checked})}
+                className="accent-[var(--accent)]"
+              />
+              <span>行番号</span>
+            </label>
+          )}
 
           <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
             <input

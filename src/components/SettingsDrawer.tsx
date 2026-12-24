@@ -1,9 +1,7 @@
 import React, {useState} from 'react';
 import {
-  ArrowDownToLine,
   Clock,
   Lock,
-  Smartphone,
   Sparkles,
   SunMoon,
   X,
@@ -23,8 +21,6 @@ interface SettingsDrawerProps {
   settings: EditorSettings;
   doc: EditorDocument;
   stats: CursorStats;
-  isInstallable: boolean;
-  isInstalled: boolean;
   wakeLockSupported: boolean;
   onUpdateSettings: (patch: Partial<EditorSettings>) => void;
   onLanguageChange: (lang: LanguageId) => void;
@@ -42,8 +38,6 @@ interface SettingsDrawerProps {
       | 'formatJson'
       | 'insertTimestamp'
   ) => void;
-  onInstallPWA: () => void;
-  onOpenApkGuide: () => void;
   onClose: () => void;
 }
 
@@ -51,15 +45,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   settings,
   doc,
   stats,
-  isInstallable,
-  isInstalled,
   wakeLockSupported,
   onUpdateSettings,
   onLanguageChange,
   onGoToLine,
   onTextAction,
-  onInstallPWA,
-  onOpenApkGuide,
   onClose,
 }) => {
   const [lineInput, setLineInput] = useState(String(stats.line));
@@ -135,7 +125,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               [
                 ['view', '表示・フォント'],
                 ['tools', '編集ツール'],
-                ['info', '統計・APK'],
+                ['info', '統計'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -507,42 +497,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     </div>
                   ))}
                 </dl>
-              </section>
-
-              {/* Android install & APK section */}
-              <section className="space-y-2.5 border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
-                <div className="flex items-center gap-1.5 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
-                  <Smartphone className="h-3.5 w-3.5" />
-                  <span>Android 端末へのインストール</span>
-                </div>
-
-                {!isInstalled && isInstallable && (
-                  <button
-                    type="button"
-                    onClick={onInstallPWA}
-                    className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-semibold"
-                    style={{backgroundColor: 'var(--accent)', color: 'var(--accent-text)'}}
-                  >
-                    <ArrowDownToLine className="h-4 w-4" />
-                    アプリとしてホーム画面に追加
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenApkGuide();
-                  }}
-                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)]"
-                  style={{borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-canvas)'}}
-                >
-                  <Smartphone className="h-4 w-4" />
-                  野良APKビルド・インストール手順を見る
-                </button>
-                <p className="text-[11px] leading-relaxed" style={{color: 'var(--text-muted)'}}>
-                  このアプリはオフライン対応PWAとして今すぐインストールできるほか、同梱の Capacitor 設定ファイルを使って野良APK（.apk）としてパッケージ化できます。
-                </p>
               </section>
             </div>
           )}
