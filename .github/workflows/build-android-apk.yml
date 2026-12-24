@@ -33,8 +33,10 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
-      - name: Configure Android safe-area insets, dark status bar, and native PrintManager
-        run: python3 scripts/patch-android.py
+      - name: Configure Android safe-area insets, dark status bar, icons, and native PrintManager
+        run: |
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 scripts/patch-android.py
       - name: Build debug APK
         run: |
           cd android

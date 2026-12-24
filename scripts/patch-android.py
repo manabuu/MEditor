@@ -137,3 +137,71 @@ with open(path, "w", encoding="utf-8") as f:
     f.write(java_code)
 
 print(f"Patched {path} successfully for package {pkg}")
+
+
+def install_android_icons():
+    import os
+    src_any = "public/pwa-512x512.png"
+    src_mask = "public/pwa-maskable-512x512.png"
+    if not os.path.exists(src_any):
+        print("Skipping Android icons: public/pwa-512x512.png not found")
+        return
+
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        print("Pillow not installed; skipping Android icon generation")
+        return
+
+    base = Image.open(src_any).convert("RGBA")
+    mask_src = Image.open(src_mask).convert("RGBA") if os.path.exists(src_mask) else base
+
+    res_root = "android/app/src/main/res"
+    legacy_sizes = {
+        "mipmap-mdpi": 48,
+        "mipmap-hdpi": 72,
+        "mipmap-xhdpi": 96,
+        "mipmap-xxhdpi": 144,
+        "mipmap-xxxhdpi": 192,
+    }
+    adaptive_sizes = {
+        "mipmap-mdpi": 108,
+        "mipmap-hdpi": 162,
+        "mipmap-xhdpi": 216,
+        "mipmap-xxhdpi": 324,
+        "mipmap-xxxhdpi": 432,
+    }
+
+    for folder, size in legacy_sizes.items():
+        out_dir = os.path.join(res_root, folder)
+        os.makedirs(out_dir, exist_ok=True)
+        sq = base.resize((size, size), Image.LANCZOS)
+        sq.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+
+        # Circular mask for ic_launcher_round.png
+        circ_mask = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(circ_mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+        rnd = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        rnd.paste(sq, (0, 0), circ_mask)
+        rnd.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+
+    for folder, size in adaptive_sizes.items():
+        out_dir = os.path.join(res_root, folder)
+        os.makedirs(out_dir, exist_ok=True)
+        fg = mask_src.resize((size, size), Image.LANCZOS)
+        fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
+
+    values_dir = os.path.join(res_root, "values")
+    os.makedirs(values_dir, exist_ok=True)
+    with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as bf:
+        bf.write(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<resources>\n'
+            '    <color name="ic_launcher_background">#0A1D66</color>\n'
+            '</resources>\n'
+        )
+    print("Installed MEditor Android launcher icons into all mipmap densities")
+
+
+install_android_icons()
+
