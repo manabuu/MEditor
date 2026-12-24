@@ -151,6 +151,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const statesRef = useRef<Map<string, EditorState>>(new Map());
   const currentDocIdRef = useRef<string>(docId);
   const lastContentRef = useRef<string>(content);
+  const recentLocalContentsRef = useRef<string[]>([]);
 
   // Latest prop refs for callbacks
   const callbacksRef = useRef({
@@ -284,6 +285,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       if (update.docChanged) {
         const nextText = update.state.doc.toString();
         lastContentRef.current = nextText;
+        recentLocalContentsRef.current.push(nextText);
+        if (recentLocalContentsRef.current.length > 24) {
+          recentLocalContentsRef.current.shift();
+        }
         callbacksRef.current.onContentChange(nextText);
       }
       if (update.docChanged || update.selectionSet) {
@@ -384,6 +389,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
             extensions: buildExtensions(language, resolvedTheme, settings, lineEnding),
           });
       lastContentRef.current = nextState.doc.toString();
+      recentLocalContentsRef.current = [];
       view.setState(nextState);
 
       // Re-apply latest settings/language to restored state
@@ -431,8 +437,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         emitStats(view);
       });
     } else if (content !== lastContentRef.current) {
-      // External content update on the active document (e.g. reload encoding / text transform)
+      // Ignore delayed React state echoes of edits this pane already emitted (protects mobile IME)
+      const echoIdx = recentLocalContentsRef.current.indexOf(content);
+      if (echoIdx !== -1) {
+        recentLocalContentsRef.current.splice(0, echoIdx + 1);
+        return;
+      }
+      // Never replace the document mid-IME composition (Android Japanese input)
+      if (view.composing) {
+        return;
+      }
+      // External content update on the active document (e.g. reload encoding / text transform / other split pane)
       lastContentRef.current = content;
+      recentLocalContentsRef.current = [];
       view.dispatch({
         changes: {from: 0, to: view.state.doc.length, insert: content},
       });
@@ -690,6 +707,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           extensions: buildExtensions(language, resolvedTheme, settings, lineEnding),
         });
         lastContentRef.current = newContent;
+        recentLocalContentsRef.current = [];
         viewRef.current.setState(fresh);
         emitStats(viewRef.current);
       }

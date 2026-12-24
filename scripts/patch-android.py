@@ -21,17 +21,20 @@ pkg = m.group(1) if m else "jp.meditor.editor"
 java_code = f"""package {pkg};
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
@@ -43,17 +46,27 @@ public class MainActivity extends BridgeActivity {{
     protected void onCreate(Bundle savedInstanceState) {{
         super.onCreate(savedInstanceState);
 
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+
+        int nightMask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        int initialBg = (nightMask == Configuration.UI_MODE_NIGHT_YES)
+            ? Color.parseColor("#0f1217")
+            : Color.parseColor("#f8f9fb");
+
         View content = findViewById(android.R.id.content);
         if (content != null) {{
-            content.setBackgroundColor(Color.WHITE);
+            content.setBackgroundColor(initialBg);
             ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {{
-                Insets insets = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars()
-                    | WindowInsetsCompat.Type.displayCutout()
-                    | WindowInsetsCompat.Type.ime()
-                );
-                v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
-                return WindowInsetsCompat.CONSUMED;
+                int barTypes = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
+                Insets bars = windowInsets.getInsets(barTypes);
+                Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+                int bottom = Math.max(bars.bottom, ime.bottom);
+                v.setPadding(bars.left, bars.top, bars.right, bottom);
+                return new WindowInsetsCompat.Builder(windowInsets)
+                    .setInsets(barTypes, Insets.NONE)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .build();
             }});
             ViewCompat.requestApplyInsets(content);
         }}
@@ -62,6 +75,13 @@ public class MainActivity extends BridgeActivity {{
             WebView wv = this.bridge.getWebView();
             wv.addJavascriptInterface(new AndroidPrintBridge(), "AndroidPrint");
             wv.addJavascriptInterface(new AndroidSystemBridge(), "AndroidSystem");
+            wv.post(() -> {{
+                View parent = (wv.getParent() instanceof View) ? (View) wv.getParent() : null;
+                if (parent != null && parent != content) {{
+                    parent.setPadding(0, 0, 0, 0);
+                }}
+                ViewCompat.requestApplyInsets(content != null ? content : wv);
+            }});
         }}
     }}
 

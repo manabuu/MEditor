@@ -53,6 +53,7 @@ import {PrintPreviewModal} from './components/PrintPreviewModal';
 import {SettingsDrawer} from './components/SettingsDrawer';
 import {SaveAsModal} from './components/SaveAsModal';
 import {EncodingModal} from './components/EncodingModal';
+import {UnsavedChangesModal} from './components/UnsavedChangesModal';
 
 const STORAGE_DOCS_KEY = 'fudeedit.docs.v1';
 const STORAGE_ACTIVE_KEY = 'fudeedit.active.v1';
@@ -183,6 +184,7 @@ export default function App() {
   const [showSaveAs, setShowSaveAs] = useState(false);
   const [showEncoding, setShowEncoding] = useState(false);
   const [showFileMenu, setShowFileMenu] = useState(false);
+  const [pendingCloseDocId, setPendingCloseDocId] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const [canUndo, setCanUndo] = useState(false);
@@ -323,17 +325,37 @@ export default function App() {
     }
   }, [printSettings]);
 
-  // Track orientation changes in real time (Android rotate -> switches split direction immediately!)
+  // Track orientation changes in real time (ignore soft keyboard height shrink while typing)
   useEffect(() => {
+    let lastWidth = window.innerWidth;
     const updateOrientation = () => {
-      setIsLandscape(window.innerWidth >= window.innerHeight);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isEditing =
+        !!activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.isContentEditable);
+      // When the soft keyboard opens on a portrait phone, height drops while width stays constant.
+      if (isEditing && Math.abs(w - lastWidth) < 40) {
+        return;
+      }
+      lastWidth = w;
+      setIsLandscape(w >= h);
+    };
+    const onOrientationChange = () => {
+      window.setTimeout(() => {
+        lastWidth = window.innerWidth;
+        setIsLandscape(window.innerWidth >= window.innerHeight);
+      }, 80);
     };
     updateOrientation();
     window.addEventListener('resize', updateOrientation);
-    window.addEventListener('orientationchange', updateOrientation);
+    window.addEventListener('orientationchange', onOrientationChange);
     return () => {
       window.removeEventListener('resize', updateOrientation);
-      window.removeEventListener('orientationchange', updateOrientation);
+      window.removeEventListener('orientationchange', onOrientationChange);
     };
   }, []);
 
@@ -507,97 +529,121 @@ export default function App() {
     showToast(`サンプルを復元しました: ${missing.map((m) => m.name).join(', ')}`);
   }, [docs, showToast]);
 
-  // Close tab
+  const updateDocById = useCallback((id: string, patch: Partial<EditorDocument>) => {
+    setDocs((prev) =>
+      prev.map((d) => (d.id === id ? {...d, ...patch, updatedAt: Date.now()} : d))
+    );
+  }, []);
+
+  const closeDocById = useCallback(
+    (id: string) => {
+      fileHandlesRef.current.delete(id);
+      rawBytesRef.current.delete(id);
+      if (docs.length === 1) {
+        const freshId = `doc-${Date.now()}`;
+        const fresh: EditorDocument = {
+          id: freshId,
+          name: 'untitled.txt',
+          content: '',
+          savedContent: '',
+          language: 'plaintext',
+          encoding: 'UTF-8',
+          lineEnding: 'LF',
+          updatedAt: Date.now(),
+        };
+        setDocs([fresh]);
+        setActiveId(freshId);
+        return;
+      }
+      const idx = docs.findIndex((d) => d.id === id);
+      const nextDocs = docs.filter((d) => d.id !== id);
+      setDocs(nextDocs);
+      if (id === activeId && nextDocs.length > 0) {
+        setActiveId(nextDocs[Math.max(0, idx - 1)].id);
+      }
+    },
+    [activeId, docs]
+  );
+
+  // Close tab (uses in-app Notepad-style dialog instead of window.confirm)
   const handleCloseTab = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const target = docs.find((d) => d.id === id);
     if (!target) return;
     if (target.content !== target.savedContent) {
-      if (!window.confirm(`「${target.name}」には未保存の変更があります。閉じますか？`)) {
-        return;
-      }
-    }
-    fileHandlesRef.current.delete(id);
-    rawBytesRef.current.delete(id);
-    if (docs.length === 1) {
-      const freshId = `doc-${Date.now()}`;
-      const fresh: EditorDocument = {
-        id: freshId,
-        name: 'untitled.txt',
-        content: '',
-        savedContent: '',
-        language: 'plaintext',
-        encoding: 'UTF-8',
-        lineEnding: 'LF',
-        updatedAt: Date.now(),
-      };
-      setDocs([fresh]);
-      setActiveId(freshId);
+      setPendingCloseDocId(id);
       return;
     }
-    const idx = docs.findIndex((d) => d.id === id);
-    const nextDocs = docs.filter((d) => d.id !== id);
-    setDocs(nextDocs);
-    if (id === activeId) {
-      setActiveId(nextDocs[Math.max(0, idx - 1)].id);
-    }
+    closeDocById(id);
   };
 
-  // Save (Overwrite)
+  // Save a specific document (returns false if user cancelled the OS save picker)
+  const saveDoc = useCallback(
+    async (doc: EditorDocument): Promise<boolean> => {
+      const bytes = encodeString(doc.content, doc.encoding, doc.lineEnding);
+      const handle = fileHandlesRef.current.get(doc.id);
+
+      if (handle) {
+        try {
+          const writable = await handle.createWritable();
+          await writable.write(bytes);
+          await writable.close();
+          rawBytesRef.current.set(doc.id, bytes);
+          updateDocById(doc.id, {savedContent: doc.content});
+          showToast(`「${doc.name}」を上書き保存しました (${doc.encoding})`);
+          return true;
+        } catch {
+          // permission denied or cancelled -> fall through to Save As picker/download
+        }
+      }
+
+      const savePicker = (
+        window as unknown as {
+          showSaveFilePicker?: (opts?: unknown) => Promise<FileHandleLike>;
+        }
+      ).showSaveFilePicker;
+
+      if (typeof savePicker === 'function') {
+        try {
+          const newHandle = await savePicker({suggestedName: doc.name});
+          const writable = await newHandle.createWritable();
+          await writable.write(bytes);
+          await writable.close();
+          fileHandlesRef.current.set(doc.id, newHandle);
+          rawBytesRef.current.set(doc.id, bytes);
+          const nextLang = detectLanguageFromFilename(newHandle.name);
+          updateDocById(doc.id, {
+            name: newHandle.name,
+            language: nextLang,
+            savedContent: doc.content,
+          });
+          showToast(`「${newHandle.name}」を保存しました (${doc.encoding})`);
+          return true;
+        } catch (err) {
+          if ((err as {name?: string})?.name === 'AbortError') return false;
+        }
+      }
+
+      // Fallback: direct encoded download
+      downloadBlob(bytes, doc.name);
+      rawBytesRef.current.set(doc.id, bytes);
+      updateDocById(doc.id, {savedContent: doc.content});
+      showToast(`「${doc.name}」を保存しました (${doc.encoding})`);
+      return true;
+    },
+    [showToast, updateDocById]
+  );
+
+  // Save (Overwrite) active document
   const handleSaveOverwrite = useCallback(async () => {
     setShowFileMenu(false);
-    const doc = activeDoc;
-    const bytes = encodeString(doc.content, doc.encoding, doc.lineEnding);
-    const handle = fileHandlesRef.current.get(doc.id);
+    await saveDoc(activeDoc);
+  }, [activeDoc, saveDoc]);
 
-    if (handle) {
-      try {
-        const writable = await handle.createWritable();
-        await writable.write(bytes);
-        await writable.close();
-        rawBytesRef.current.set(doc.id, bytes);
-        updateActiveDoc({savedContent: doc.content});
-        showToast(`「${doc.name}」を上書き保存しました (${doc.encoding})`);
-        return;
-      } catch {
-        // permission denied or cancelled -> fall through to Save As dialog/download
-      }
-    }
-
-    // No active handle yet: if File System Access API exists, offer Save Picker; else open Save As modal
-    const savePicker = (
-      window as unknown as {
-        showSaveFilePicker?: (opts?: unknown) => Promise<FileHandleLike>;
-      }
-    ).showSaveFilePicker;
-
-    if (typeof savePicker === 'function') {
-      try {
-        const newHandle = await savePicker({suggestedName: doc.name});
-        const writable = await newHandle.createWritable();
-        await writable.write(bytes);
-        await writable.close();
-        fileHandlesRef.current.set(doc.id, newHandle);
-        rawBytesRef.current.set(doc.id, bytes);
-        const nextLang = detectLanguageFromFilename(newHandle.name);
-        updateActiveDoc({
-          name: newHandle.name,
-          language: nextLang,
-          savedContent: doc.content,
-        });
-        showToast(`「${newHandle.name}」を保存しました (${doc.encoding})`);
-        return;
-      } catch (err) {
-        if ((err as {name?: string})?.name === 'AbortError') return;
-      }
-    }
-
-    // Fallback: direct encoded download
-    downloadBlob(bytes, doc.name);
-    rawBytesRef.current.set(doc.id, bytes);
-    updateActiveDoc({savedContent: doc.content});
-    showToast(`「${doc.name}」を保存しました (${doc.encoding})`);
-  }, [activeDoc, showToast, updateActiveDoc]);
+  const pendingCloseDoc = useMemo(
+    () => (pendingCloseDocId ? docs.find((d) => d.id === pendingCloseDocId) ?? null : null),
+    [docs, pendingCloseDocId]
+  );
 
   // Save As confirm
   const handleSaveAsConfirm = async (
@@ -1396,6 +1442,26 @@ export default function App() {
             showToast(`改行コードを ${eol} に変更しました`);
           }}
           onClose={() => setShowEncoding(false)}
+        />
+      )}
+
+      {pendingCloseDoc && (
+        <UnsavedChangesModal
+          fileName={pendingCloseDoc.name}
+          onSave={async () => {
+            const target = pendingCloseDoc;
+            setPendingCloseDocId(null);
+            const saved = await saveDoc(target);
+            if (saved) {
+              closeDocById(target.id);
+            }
+          }}
+          onDiscard={() => {
+            const targetId = pendingCloseDoc.id;
+            setPendingCloseDocId(null);
+            closeDocById(targetId);
+          }}
+          onCancel={() => setPendingCloseDocId(null)}
         />
       )}
     </div>
