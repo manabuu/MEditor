@@ -1,0 +1,6 @@
+{
+  "name": "FudeEdit",
+  "description": "Android向けの高機能テキスト・コードエディタ。シンタックスハイライト、Markdown/Mermaidプレビュー、Shift_JIS・UTF-8対応、折り返し印刷プレビュー、縦横自動分割表示、PWAインストール対応。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1300 @@
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  Download,
+  FilePlus2,
+  FolderOpen,
+  Lock,
+  Printer,
+  Save,
+  SaveAll,
+  Search,
+  Settings2,
+  Smartphone,
+  WrapText,
+  X,
+} from 'lucide-react';
+import {
+  DEFAULT_PRINT_SETTINGS,
+  DEFAULT_SETTINGS,
+  type CursorStats,
+  type EditorDocument,
+  type EditorSettings,
+  type FileEncoding,
+  type LanguageId,
+  type LineEnding,
+  type PrintSettings,
+  type ViewMode,
+} from './types/editor';
+import {createStarterDocuments} from './lib/samples';
+import {
+  decodeBytes,
+  detectEncoding,
+  detectLineEnding,
+  encodeString,
+  formatBytes,
+  normalizeLineEndings,
+} from './lib/encoding';
+import {detectLanguageFromFilename, getLanguageMeta, supportsPreview} from './lib/languages';
+import {
+  deduplicateLines,
+  formatJsonText,
+  getCurrentTimestamp,
+  sortLines,
+  toFullWidth,
+  toHalfWidth,
+  trimTrailingSpaces,
+} from './lib/textUtils';
+import {usePWAInstall} from './lib/usePWAInstall';
+import {CodeEditor, type CodeEditorHandle, type FindOptions} from './components/CodeEditor';
+import {FindReplaceBar} from './components/FindReplaceBar';
+import {QuickBar} from './components/QuickBar';
+import {PreviewPane} from './components/PreviewPane';
+import {PrintPreviewModal} from './components/PrintPreviewModal';
+import {SettingsDrawer} from './components/SettingsDrawer';
+import {ApkGuideModal} from './components/ApkGuideModal';
+import {SaveAsModal} from './components/SaveAsModal';
+import {EncodingModal} from './components/EncodingModal';
+
+const STORAGE_DOCS_KEY = 'fudeedit.docs.v1';
+const STORAGE_ACTIVE_KEY = 'fudeedit.active.v1';
+const STORAGE_SETTINGS_KEY = 'fudeedit.settings.v1';
+const STORAGE_PRINT_KEY = 'fudeedit.print.v1';
+
+interface FileSystemWritable {
+  write: (data: Blob | Uint8Array | string) => Promise<void>;
+  close: () => Promise<void>;
+}
+interface FileHandleLike {
+  name: string;
+  getFile: () => Promise<File>;
+  createWritable: () => Promise<FileSystemWritable>;
+}
+interface WakeLockSentinelLike {
+  release: () => Promise<void>;
+}
+
+function loadInitialDocs(): EditorDocument[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_DOCS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as EditorDocument[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return createStarterDocuments();
+}
+
+function loadInitialSettings(): EditorSettings {
+  try {
+    const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
+    if (raw) {
+      return {...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<EditorSettings>)};
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_SETTINGS;
+}
+
+function loadInitialPrintSettings(): PrintSettings {
+  try {
+    const raw = localStorage.getItem(STORAGE_PRINT_KEY);
+    if (raw) {
+      return {...DEFAULT_PRINT_SETTINGS, ...(JSON.parse(raw) as Partial<PrintSettings>)};
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_PRINT_SETTINGS;
+}
+
+function downloadBlob(bytes: Uint8Array, filename: string) {
+  const safeCopy = new Uint8Array(bytes.byteLength);
+  safeCopy.set(bytes);
+  const blob = new Blob([safeCopy], {type: 'application/octet-stream'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export default function App() {
+  const [docs, setDocs] = useState<EditorDocument[]>(loadInitialDocs);
+  const [activeId, setActiveId] = useState<string>(() => {
+    const initial = loadInitialDocs();
+    const savedId = localStorage.getItem(STORAGE_ACTIVE_KEY);
+    if (savedId && initial.some((d) => d.id === savedId)) return savedId;
+    return initial[0].id;
+  });
+  const [settings, setSettings] = useState<EditorSettings>(loadInitialSettings);
+  const [printSettings, setPrintSettings] = useState<PrintSettings>(loadInitialPrintSettings);
+
+  // Orientation detection: landscape -> left/right split, portrait -> top/bottom split
+  const [isLandscape, setIsLandscape] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.innerWidth >= window.innerHeight;
+  });
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    if (typeof window === 'undefined') return 'split';
+    return window.innerWidth >= 820 ? 'split' : 'editor';
+  });
+  const [splitRatio, setSplitRatio] = useState(0.5);
+
+  // Editor state & modals
+  const [showFind, setShowFind] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [findOpts, setFindOpts] = useState<FindOptions>({
+    caseSensitive: false,
+    regexp: false,
+    wholeWord: false,
+  });
+  const [matchInfo, setMatchInfo] = useState({total: 0, current: 0});
+
+  const [showPrintPreview, setShowPrintPreview] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showApkGuide, setShowApkGuide] = useState(false);
+  const [showSaveAs, setShowSaveAs] = useState(false);
+  const [showEncoding, setShowEncoding] = useState(false);
+  const [showFileMenu, setShowFileMenu] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [stats, setStats] = useState<CursorStats>({
+    line: 1,
+    col: 1,
+    totalLines: 1,
+    chars: 0,
+    charsNoSpace: 0,
+    words: 0,
+    selectedChars: 0,
+    bytes: 0,
+  });
+  const [toast, setToast] = useState<string | null>(null);
+
+  const editorRef = useRef<CodeEditorHandle | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const fileHandlesRef = useRef<Map<string, FileHandleLike>>(new Map());
+  const rawBytesRef = useRef<Map<string, Uint8Array>>(new Map());
+  const toastTimerRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+
+  const pwa = usePWAInstall();
+
+  const activeDoc = useMemo(
+    () => docs.find((d) => d.id === activeId) ?? docs[0],
+    [docs, activeId]
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
+  }, []);
+
+  // Apply theme class to document.documentElement
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.remove('dark', 'sepia');
+    if (settings.theme === 'dark') root.classList.add('dark');
+    if (settings.theme === 'sepia') root.classList.add('sepia');
+  }, [settings.theme]);
+
+  // Persist docs & settings cleanly in localStorage
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_DOCS_KEY, JSON.stringify(docs));
+        localStorage.setItem(STORAGE_ACTIVE_KEY, activeId);
+      } catch {
+        // quota exceeded fallback
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [docs, activeId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // ignore
+    }
+  }, [settings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_PRINT_KEY, JSON.stringify(printSettings));
+    } catch {
+      // ignore
+    }
+  }, [printSettings]);
+
+  // Track orientation changes in real time (Android rotate -> switches split direction immediately!)
+  useEffect(() => {
+    const updateOrientation = () => {
+      setIsLandscape(window.innerWidth >= window.innerHeight);
+    };
+    updateOrientation();
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+    };
+  }, []);
+
+  // Close file menu when clicking outside
+  useEffect(() => {
+    if (!showFileMenu) return;
+    const onClick = () => setShowFileMenu(false);
+    window.addEventListener('click', onClick);
+    return () => window.removeEventListener('click', onClick);
+  }, [showFileMenu]);
+
+  // Screen Wake Lock support
+  const wakeLockSupported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+  useEffect(() => {
+    let active = true;
+    const syncWakeLock = async () => {
+      if (!wakeLockSupported) return;
+      try {
+        if (settings.keepAwake && !wakeLockRef.current) {
+          const sentinel = await (
+            navigator as unknown as {wakeLock: {request: (type: 'screen') => Promise<WakeLockSentinelLike>}}
+          ).wakeLock.request('screen');
+          if (active) wakeLockRef.current = sentinel;
+          else await sentinel.release();
+        } else if (!settings.keepAwake && wakeLockRef.current) {
+          await wakeLockRef.current.release();
+          wakeLockRef.current = null;
+        }
+      } catch {
+        // user gesture or visibility denied
+      }
+    };
+    syncWakeLock();
+    return () => {
+      active = false;
+    };
+  }, [settings.keepAwake, wakeLockSupported]);
+
+  // Sync search bar query into CodeMirror
+  useEffect(() => {
+    if (!showFind) return;
+    const info = editorRef.current?.updateSearch(findQuery, replaceQuery, findOpts);
+    if (info) setMatchInfo(info);
+  }, [showFind, findQuery, replaceQuery, findOpts, activeId]);
+
+  const updateActiveDoc = useCallback(
+    (patch: Partial<EditorDocument>) => {
+      setDocs((prev) =>
+        prev.map((d) => (d.id === activeId ? {...d, ...patch, updatedAt: Date.now()} : d))
+      );
+    },
+    [activeId]
+  );
+
+  const handleUpdateSettings = useCallback((patch: Partial<EditorSettings>) => {
+    setSettings((prev) => ({...prev, ...patch}));
+  }, []);
+
+  // Open file helpers
+  const loadFileBytesIntoTab = useCallback(
+    (name: string, bytes: Uint8Array, handle?: FileHandleLike) => {
+      const detectedEnc = detectEncoding(bytes);
+      const rawText = decodeBytes(bytes, detectedEnc);
+      const detectedEol = detectLineEnding(rawText);
+      const normalized = normalizeLineEndings(rawText);
+      const lang = detectLanguageFromFilename(name);
+      const newId = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const newDoc: EditorDocument = {
+        id: newId,
+        name,
+        content: normalized,
+        savedContent: normalized,
+        language: lang,
+        encoding: detectedEnc,
+        lineEnding: detectedEol,
+        updatedAt: Date.now(),
+      };
+      rawBytesRef.current.set(newId, bytes);
+      if (handle) fileHandlesRef.current.set(newId, handle);
+      setDocs((prev) => [...prev, newDoc]);
+      setActiveId(newId);
+      if (supportsPreview(lang) && window.innerWidth >= 820) {
+        setViewMode('split');
+      }
+      showToast(`「${name}」を開きました (${detectedEnc} / ${detectedEol})`);
+    },
+    [showToast]
+  );
+
+  const handleOpenFile = useCallback(async () => {
+    setShowFileMenu(false);
+    const picker = (
+      window as unknown as {
+        showOpenFilePicker?: (opts?: unknown) => Promise<FileHandleLike[]>;
+      }
+    ).showOpenFilePicker;
+
+    if (typeof picker === 'function') {
+      try {
+        const [handle] = await picker({multiple: false});
+        if (!handle) return;
+        const file = await handle.getFile();
+        const buf = await file.arrayBuffer();
+        loadFileBytesIntoTab(file.name, new Uint8Array(buf), handle);
+        return;
+      } catch (err) {
+        if ((err as {name?: string})?.name === 'AbortError') return;
+        // fallback to input
+      }
+    }
+    fileInputRef.current?.click();
+  }, [loadFileBytesIntoTab]);
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    loadFileBytesIntoTab(file.name, new Uint8Array(buf));
+    e.target.value = '';
+  };
+
+  // Drag & Drop open
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    loadFileBytesIntoTab(file.name, new Uint8Array(buf));
+  };
+
+  // New file tab
+  const handleNewFile = useCallback(() => {
+    setShowFileMenu(false);
+    const count = docs.length + 1;
+    const newId = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newDoc: EditorDocument = {
+      id: newId,
+      name: `untitled-${count}.txt`,
+      content: '',
+      savedContent: '',
+      language: 'plaintext',
+      encoding: 'UTF-8',
+      lineEnding: 'LF',
+      updatedAt: Date.now(),
+    };
+    setDocs((prev) => [...prev, newDoc]);
+    setActiveId(newId);
+    showToast('新規ファイルを作成しました');
+  }, [docs.length, showToast]);
+
+  // Close tab
+  const handleCloseTab = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const target = docs.find((d) => d.id === id);
+    if (!target) return;
+    if (target.content !== target.savedContent) {
+      if (!window.confirm(`「${target.name}」には未保存の変更があります。閉じますか？`)) {
+        return;
+      }
+    }
+    fileHandlesRef.current.delete(id);
+    rawBytesRef.current.delete(id);
+    if (docs.length === 1) {
+      const freshId = `doc-${Date.now()}`;
+      const fresh: EditorDocument = {
+        id: freshId,
+        name: 'untitled.txt',
+        content: '',
+        savedContent: '',
+        language: 'plaintext',
+        encoding: 'UTF-8',
+        lineEnding: 'LF',
+        updatedAt: Date.now(),
+      };
+      setDocs([fresh]);
+      setActiveId(freshId);
+      return;
+    }
+    const idx = docs.findIndex((d) => d.id === id);
+    const nextDocs = docs.filter((d) => d.id !== id);
+    setDocs(nextDocs);
+    if (id === activeId) {
+      setActiveId(nextDocs[Math.max(0, idx - 1)].id);
+    }
+  };
+
+  // Save (Overwrite)
+  const handleSaveOverwrite = useCallback(async () => {
+    setShowFileMenu(false);
+    const doc = activeDoc;
+    const bytes = encodeString(doc.content, doc.encoding, doc.lineEnding);
+    const handle = fileHandlesRef.current.get(doc.id);
+
+    if (handle) {
+      try {
+        const writable = await handle.createWritable();
+        await writable.write(bytes);
+        await writable.close();
+        rawBytesRef.current.set(doc.id, bytes);
+        updateActiveDoc({savedContent: doc.content});
+        showToast(`「${doc.name}」を上書き保存しました (${doc.encoding})`);
+        return;
+      } catch {
+        // permission denied or cancelled -> fall through to Save As dialog/download
+      }
+    }
+
+    // No active handle yet: if File System Access API exists, offer Save Picker; else open Save As modal
+    const savePicker = (
+      window as unknown as {
+        showSaveFilePicker?: (opts?: unknown) => Promise<FileHandleLike>;
+      }
+    ).showSaveFilePicker;
+
+    if (typeof savePicker === 'function') {
+      try {
+        const newHandle = await savePicker({suggestedName: doc.name});
+        const writable = await newHandle.createWritable();
+        await writable.write(bytes);
+        await writable.close();
+        fileHandlesRef.current.set(doc.id, newHandle);
+        rawBytesRef.current.set(doc.id, bytes);
+        const nextLang = detectLanguageFromFilename(newHandle.name);
+        updateActiveDoc({
+          name: newHandle.name,
+          language: nextLang,
+          savedContent: doc.content,
+        });
+        showToast(`「${newHandle.name}」を保存しました (${doc.encoding})`);
+        return;
+      } catch (err) {
+        if ((err as {name?: string})?.name === 'AbortError') return;
+      }
+    }
+
+    // Fallback: direct encoded download
+    downloadBlob(bytes, doc.name);
+    rawBytesRef.current.set(doc.id, bytes);
+    updateActiveDoc({savedContent: doc.content});
+    showToast(`「${doc.name}」を保存しました (${doc.encoding})`);
+  }, [activeDoc, showToast, updateActiveDoc]);
+
+  // Save As confirm
+  const handleSaveAsConfirm = async (
+    name: string,
+    encoding: FileEncoding,
+    eol: LineEnding
+  ) => {
+    setShowSaveAs(false);
+    const bytes = encodeString(activeDoc.content, encoding, eol);
+    const nextLang = detectLanguageFromFilename(name);
+
+    const savePicker = (
+      window as unknown as {
+        showSaveFilePicker?: (opts?: unknown) => Promise<FileHandleLike>;
+      }
+    ).showSaveFilePicker;
+
+    if (typeof savePicker === 'function') {
+      try {
+        const handle = await savePicker({suggestedName: name});
+        const writable = await handle.createWritable();
+        await writable.write(bytes);
+        await writable.close();
+        fileHandlesRef.current.set(activeDoc.id, handle);
+        rawBytesRef.current.set(activeDoc.id, bytes);
+        updateActiveDoc({
+          name: handle.name,
+          encoding,
+          lineEnding: eol,
+          language: detectLanguageFromFilename(handle.name),
+          savedContent: activeDoc.content,
+        });
+        showToast(`「${handle.name}」を保存しました (${encoding})`);
+        return;
+      } catch (err) {
+        if ((err as {name?: string})?.name === 'AbortError') return;
+      }
+    }
+
+    downloadBlob(bytes, name);
+    rawBytesRef.current.set(activeDoc.id, bytes);
+    updateActiveDoc({
+      name,
+      encoding,
+      lineEnding: eol,
+      language: nextLang,
+      savedContent: activeDoc.content,
+    });
+    showToast(`「${name}」を保存しました (${encoding})`);
+  };
+
+  // Switch encoding (convert or reload raw bytes)
+  const handleSelectEncoding = (enc: FileEncoding, mode: 'convert' | 'reload') => {
+    if (mode === 'reload') {
+      const raw = rawBytesRef.current.get(activeDoc.id);
+      if (raw) {
+        const decoded = normalizeLineEndings(decodeBytes(raw, enc));
+        updateActiveDoc({encoding: enc, content: decoded, savedContent: decoded});
+        editorRef.current?.resetHistoryForDoc(activeDoc.id, decoded);
+        showToast(`${enc} で再読込しました`);
+        return;
+      }
+    }
+    updateActiveDoc({encoding: enc});
+    showToast(`保存文字コードを ${enc} に変更しました`);
+  };
+
+  // Text transformation utility runner
+  const handleTextAction = (
+    action:
+      | 'toHalfWidth'
+      | 'toFullWidth'
+      | 'toUpper'
+      | 'toLower'
+      | 'sortAsc'
+      | 'sortDesc'
+      | 'dedupe'
+      | 'trimTrailing'
+      | 'formatJson'
+      | 'insertTimestamp'
+  ) => {
+    if (settings.readOnly) return;
+    if (action === 'insertTimestamp') {
+      editorRef.current?.insertText(getCurrentTimestamp());
+      showToast('現在日時を挿入しました');
+      return;
+    }
+
+    const selected = editorRef.current?.getSelectedText() ?? '';
+    const useSelection = selected.length > 0;
+    const source = useSelection ? selected : activeDoc.content;
+
+    let result = source;
+    switch (action) {
+      case 'toHalfWidth':
+        result = toHalfWidth(source);
+        break;
+      case 'toFullWidth':
+        result = toFullWidth(source);
+        break;
+      case 'toUpper':
+        result = source.toUpperCase();
+        break;
+      case 'toLower':
+        result = source.toLowerCase();
+        break;
+      case 'sortAsc':
+        result = sortLines(source, false);
+        break;
+      case 'sortDesc':
+        result = sortLines(source, true);
+        break;
+      case 'dedupe':
+        result = deduplicateLines(source);
+        break;
+      case 'trimTrailing':
+        result = trimTrailingSpaces(source);
+        break;
+      case 'formatJson': {
+        const formatted = formatJsonText(source, settings.tabSize);
+        if (!formatted.ok) {
+          showToast(`JSON整形エラー: ${formatted.error}`);
+          return;
+        }
+        result = formatted.result;
+        break;
+      }
+    }
+
+    if (useSelection) {
+      editorRef.current?.replaceSelection(result);
+    } else {
+      updateActiveDoc({content: result});
+    }
+    showToast('テキスト変換を適用しました');
+  };
+
+  // Draggable split divider handler (supports touch & mouse, horizontal & vertical!)
+  const handleSplitDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+
+    const onMove = (ev: PointerEvent) => {
+      if (isLandscape) {
+        const next = (ev.clientX - rect.left) / Math.max(1, rect.width);
+        setSplitRatio(Math.max(0.22, Math.min(0.78, next)));
+      } else {
+        const next = (ev.clientY - rect.top) / Math.max(1, rect.height);
+        setSplitRatio(Math.max(0.22, Math.min(0.78, next)));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const isDirty = activeDoc.content !== activeDoc.savedContent;
+  const langMeta = getLanguageMeta(activeDoc.language);
+
+  const iconBtnClass =
+    'flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]';
+
+  return (
+    <div
+      className="relative flex h-dvh w-full flex-col overflow-hidden pt-safe pb-safe"
+      style={{backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)'}}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDraggingFile) setIsDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingFile(false);
+      }}
+      onDrop={handleDrop}
+    >
+      {/* Hidden file input fallback */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        className="hidden"
+        onChange={handleFileInputChange}
+      />
+
+      {/* Compact single-row Top App Bar */}
+      <header
+        className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-2.5 sm:px-3.5"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        {/* Zone 1: Wordmark + desktop file buttons */}
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
+            <img
+              src="/icon.svg"
+              alt="FudeEdit"
+              className="h-6 w-6 rounded-md object-cover"
+              referrerPolicy="no-referrer"
+            />
+            <span className="hidden whitespace-nowrap text-sm font-bold tracking-tight sm:inline">
+              FudeEdit
+            </span>
+          </div>
+
+          {/* Mobile compact File menu */}
+          <div className="relative md:hidden">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowFileMenu((v) => !v);
+              }}
+              className="flex h-8 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+              style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+            >
+              ファイル
+            </button>
+            {showFileMenu && (
+              <div
+                className="absolute left-0 top-10 z-40 w-48 overflow-hidden rounded-xl border py-1 shadow-xl"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={handleNewFile}
+                  className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-3 text-left text-xs hover:bg-[var(--bg-hover)]"
+                >
+                  <FilePlus2 className="h-4 w-4" />
+                  新規作成
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenFile}
+                  className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-3 text-left text-xs hover:bg-[var(--bg-hover)]"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  ファイルを開く
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveOverwrite}
+                  className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-3 text-left text-xs hover:bg-[var(--bg-hover)]"
+                >
+                  <Save className="h-4 w-4" />
+                  上書き保存
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFileMenu(false);
+                    setShowSaveAs(true);
+                  }}
+                  className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-3 text-left text-xs hover:bg-[var(--bg-hover)]"
+                >
+                  <SaveAll className="h-4 w-4" />
+                  名前を付けて保存
+                </button>
+                <div className="my-1 border-t" style={{borderColor: 'var(--border-subtle)'}} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFileMenu(false);
+                    setShowApkGuide(true);
+                  }}
+                  className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-3 text-left text-xs hover:bg-[var(--bg-hover)]"
+                >
+                  <Smartphone className="h-4 w-4" />
+                  APK / インストール
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Desktop direct file buttons */}
+          <div className="hidden items-center gap-1 md:flex">
+            <button
+              type="button"
+              onClick={handleNewFile}
+              title="新規作成"
+              className={iconBtnClass}
+              style={{color: 'var(--text-secondary)'}}
+            >
+              <FilePlus2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenFile}
+              title="ファイルを開く"
+              className={iconBtnClass}
+              style={{color: 'var(--text-secondary)'}}
+            >
+              <FolderOpen className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveOverwrite}
+              title="上書き保存 (Ctrl+S)"
+              className={iconBtnClass}
+              style={{color: isDirty ? 'var(--accent)' : 'var(--text-secondary)'}}
+            >
+              <Save className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSaveAs(true)}
+              title="名前を付けて保存"
+              className={iconBtnClass}
+              style={{color: 'var(--text-secondary)'}}
+            >
+              <SaveAll className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Zone 2: View mode segmented switch (Auto Landscape LR / Portrait TB split!) */}
+        <div
+          className="flex shrink-0 items-center rounded-lg p-0.5"
+          style={{backgroundColor: 'var(--bg-chrome)'}}
+          role="tablist"
+          aria-label="表示モード"
+        >
+          {(
+            [
+              ['editor', '編集'],
+              ['split', isLandscape ? '左右' : '上下'],
+              ['preview', '表示'],
+            ] as Array<[ViewMode, string]>
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              role="tab"
+              aria-selected={viewMode === mode}
+              onClick={() => setViewMode(mode)}
+              className="h-7 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors"
+              style={
+                viewMode === mode
+                  ? {
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                      boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+                    }
+                  : {color: 'var(--text-secondary)'}
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Zone 3: Essential actions */}
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <button
+            type="button"
+            title="検索・置換 (Ctrl+F)"
+            onClick={() => setShowFind((v) => !v)}
+            className={iconBtnClass}
+            style={{
+              color: showFind ? 'var(--accent)' : 'var(--text-secondary)',
+              backgroundColor: showFind ? 'var(--accent-soft)' : undefined,
+            }}
+          >
+            <Search className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            title="印刷プレビュー (Ctrl+P)"
+            onClick={() => setShowPrintPreview(true)}
+            className={iconBtnClass}
+            style={{color: 'var(--text-secondary)'}}
+          >
+            <Printer className="h-4 w-4" />
+          </button>
+
+          {!pwa.isInstalled && pwa.isInstallable ? (
+            <button
+              type="button"
+              onClick={pwa.install}
+              title="アプリをインストール"
+              className="hidden h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold sm:flex"
+              style={{backgroundColor: 'var(--accent)', color: 'var(--accent-text)'}}
+            >
+              <Download className="h-3.5 w-3.5" />
+              インストール
+            </button>
+          ) : (
+            <button
+              type="button"
+              title="Androidインストール・APK作成手順"
+              onClick={() => setShowApkGuide(true)}
+              className={`hidden md:flex ${iconBtnClass}`}
+              style={{color: 'var(--text-secondary)'}}
+            >
+              <Smartphone className="h-4 w-4" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            title="設定・ツール"
+            onClick={() => setShowSettings(true)}
+            className={iconBtnClass}
+            style={{color: 'var(--text-secondary)'}}
+          >
+            <Settings2 className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* File tab bar */}
+      <nav
+        className="flex h-9 shrink-0 items-end overflow-x-auto border-b px-1 no-scrollbar"
+        style={{
+          backgroundColor: 'var(--bg-chrome)',
+          borderColor: 'var(--border-subtle)',
+        }}
+        aria-label="開いているファイル"
+      >
+        {docs.map((d) => {
+          const active = d.id === activeDoc.id;
+          const dirty = d.content !== d.savedContent;
+          return (
+            <div
+              key={d.id}
+              onClick={() => setActiveId(d.id)}
+              role="tab"
+              aria-selected={active}
+              className={`group flex h-8 max-w-[200px] shrink-0 cursor-pointer items-center gap-1.5 border-x border-t px-2.5 text-xs transition-colors ${
+                active ? 'rounded-t-md font-semibold' : 'border-transparent opacity-75 hover:opacity-100'
+              }`}
+              style={
+                active
+                  ? {
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }
+                  : {color: 'var(--text-secondary)'}
+              }
+            >
+              <span className="truncate whitespace-nowrap">
+                {dirty ? `* ${d.name}` : d.name}
+              </span>
+              <button
+                type="button"
+                aria-label={`${d.name}を閉じる`}
+                onClick={(e) => handleCloseTab(d.id, e)}
+                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-60 hover:bg-[var(--bg-hover)] hover:opacity-100"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={handleNewFile}
+          title="新規タブ"
+          className="ml-1 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-[var(--bg-hover)]"
+          style={{color: 'var(--text-secondary)'}}
+        >
+          <FilePlus2 className="h-3.5 w-3.5" />
+        </button>
+      </nav>
+
+      {/* Collapsible Find & Replace Bar */}
+      {showFind && (
+        <FindReplaceBar
+          query={findQuery}
+          replacement={replaceQuery}
+          options={findOpts}
+          matchInfo={matchInfo}
+          readOnly={settings.readOnly}
+          onQueryChange={setFindQuery}
+          onReplacementChange={setReplaceQuery}
+          onOptionsChange={setFindOpts}
+          onFindNext={() => {
+            const info = editorRef.current?.findNext();
+            if (info) setMatchInfo(info);
+          }}
+          onFindPrev={() => {
+            const info = editorRef.current?.findPrev();
+            if (info) setMatchInfo(info);
+          }}
+          onReplaceOne={() => {
+            const info = editorRef.current?.replaceCurrent();
+            if (info) setMatchInfo(info);
+          }}
+          onReplaceAll={() => {
+            const count = editorRef.current?.replaceAll() ?? 0;
+            setMatchInfo({total: 0, current: 0});
+            showToast(`${count} 件を置換しました`);
+          }}
+          onClose={() => {
+            setShowFind(false);
+            editorRef.current?.clearSearch();
+            editorRef.current?.focus();
+          }}
+        />
+      )}
+
+      {/* Main workspace (Auto Landscape LR Split / Portrait TB Split) */}
+      <main
+        ref={splitContainerRef}
+        className={`relative flex min-h-0 flex-1 overflow-hidden ${
+          isLandscape ? 'flex-row' : 'flex-col'
+        }`}
+      >
+        {/* Editor Pane */}
+        {viewMode !== 'preview' && (
+          <section
+            className="min-h-0 min-w-0 overflow-hidden"
+            style={
+              viewMode === 'split'
+                ? isLandscape
+                  ? {width: `${splitRatio * 100}%`, height: '100%'}
+                  : {height: `${splitRatio * 100}%`, width: '100%'}
+                : {width: '100%', height: '100%'}
+            }
+          >
+            <CodeEditor
+              ref={editorRef}
+              docId={activeDoc.id}
+              content={activeDoc.content}
+              language={activeDoc.language}
+              encoding={activeDoc.encoding}
+              lineEnding={activeDoc.lineEnding}
+              settings={settings}
+              onContentChange={(nextText) => updateActiveDoc({content: nextText})}
+              onStatsChange={setStats}
+              onHistoryStateChange={(u, r) => {
+                setCanUndo(u);
+                setCanRedo(r);
+              }}
+              onSaveShortcut={handleSaveOverwrite}
+              onOpenFindShortcut={() => setShowFind(true)}
+              onOpenPrintShortcut={() => setShowPrintPreview(true)}
+            />
+          </section>
+        )}
+
+        {/* Draggable Split Handle */}
+        {viewMode === 'split' && (
+          <div
+            onPointerDown={handleSplitDragStart}
+            role="separator"
+            aria-orientation={isLandscape ? 'vertical' : 'horizontal'}
+            aria-label="分割サイズを調整"
+            className={`group z-10 flex shrink-0 touch-none items-center justify-center transition-colors hover:bg-[var(--accent-soft)] ${
+              isLandscape
+                ? 'h-full w-2.5 cursor-col-resize border-x'
+                : 'h-2.5 w-full cursor-row-resize border-y'
+            }`}
+            style={{
+              backgroundColor: 'var(--bg-chrome)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <span
+              className={`rounded-full transition-colors group-hover:bg-[var(--accent)] ${
+                isLandscape ? 'h-8 w-1' : 'h-1 w-8'
+              }`}
+              style={{backgroundColor: 'var(--border-strong)'}}
+            />
+          </div>
+        )}
+
+        {/* Preview Pane */}
+        {viewMode !== 'editor' && (
+          <section className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            <PreviewPane
+              docName={activeDoc.name}
+              content={activeDoc.content}
+              language={activeDoc.language}
+              theme={settings.theme}
+              onOpenPrintPreview={() => setShowPrintPreview(true)}
+            />
+          </section>
+        )}
+      </main>
+
+      {/* Android thumb-friendly quick bar */}
+      {settings.showQuickBar && viewMode !== 'preview' && (
+        <QuickBar
+          language={activeDoc.language}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          readOnly={settings.readOnly}
+          onUndo={() => editorRef.current?.undo()}
+          onRedo={() => editorRef.current?.redo()}
+          onIndent={() => editorRef.current?.indent()}
+          onDedent={() => editorRef.current?.dedent()}
+          onCut={async () => {
+            const ok = await editorRef.current?.cut();
+            showToast(ok ? '切り取りました' : '端末の長押しメニューで切り取ってください');
+          }}
+          onCopy={async () => {
+            const ok = await editorRef.current?.copy();
+            showToast(ok ? 'コピーしました' : '端末の長押しメニューでコピーしてください');
+          }}
+          onPaste={async () => {
+            const ok = await editorRef.current?.paste();
+            showToast(ok ? '貼り付けました' : 'クリップボードを読み取れませんでした');
+          }}
+          onInsertText={(text) => editorRef.current?.insertText(text)}
+          onWrapSelection={(p, s, ph) => editorRef.current?.wrapSelection(p, s, ph)}
+          onPrefixLines={(p) => editorRef.current?.prefixLines(p)}
+        />
+      )}
+
+      {/* Clean unboxed typographic Status Bar (Zero-pill discipline) */}
+      <footer
+        className="flex h-7 shrink-0 items-center justify-between gap-2 overflow-x-auto border-t px-2.5 text-[11px] tabular-nums no-scrollbar sm:px-3"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+            title="行へジャンプ / 統計"
+          >
+            L:{stats.line} C:{stats.col}
+          </button>
+          {stats.selectedChars > 0 && (
+            <>
+              <span aria-hidden="true" style={{color: 'var(--border-strong)'}}>·</span>
+              <span className="whitespace-nowrap">選択 {stats.selectedChars}</span>
+            </>
+          )}
+          <span aria-hidden="true" className="hidden sm:inline" style={{color: 'var(--border-strong)'}}>·</span>
+          <span className="hidden whitespace-nowrap sm:inline">
+            {stats.chars.toLocaleString()}文字
+          </span>
+          <span aria-hidden="true" className="hidden md:inline" style={{color: 'var(--border-strong)'}}>·</span>
+          <span className="hidden whitespace-nowrap md:inline">
+            {formatBytes(stats.bytes)}
+          </span>
+          {settings.readOnly && (
+            <>
+              <span aria-hidden="true" style={{color: 'var(--border-strong)'}}>·</span>
+              <span className="flex items-center gap-1 whitespace-nowrap font-medium" style={{color: 'var(--accent)'}}>
+                <Lock className="h-3 w-3" />
+                読取専用
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleUpdateSettings({wordWrap: !settings.wordWrap})}
+            className="flex cursor-pointer items-center gap-1 whitespace-nowrap hover:underline"
+            style={{color: settings.wordWrap ? 'var(--accent)' : 'var(--text-muted)'}}
+            title="画面端での折り返し切替"
+          >
+            <WrapText className="h-3 w-3" />
+            <span>{settings.wordWrap ? '折り返し' : '横スクロール'}</span>
+          </button>
+          <span aria-hidden="true" style={{color: 'var(--border-strong)'}}>·</span>
+          <button
+            type="button"
+            onClick={() => setShowEncoding(true)}
+            className="cursor-pointer whitespace-nowrap font-medium hover:underline"
+            style={{color: 'var(--text-primary)'}}
+            title="文字コード変更・再読込"
+          >
+            {activeDoc.encoding}
+          </button>
+          <span aria-hidden="true" style={{color: 'var(--border-strong)'}}>·</span>
+          <button
+            type="button"
+            onClick={() => setShowEncoding(true)}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+            title="改行コード変更"
+          >
+            {activeDoc.lineEnding}
+          </button>
+          <span aria-hidden="true" style={{color: 'var(--border-strong)'}}>·</span>
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            className="cursor-pointer whitespace-nowrap hover:underline"
+            title="言語を変更"
+          >
+            {langMeta.label}
+          </button>
+        </div>
+      </footer>
+
+      {/* Drag & drop overlay */}
+      {isDraggingFile && (
+        <div
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center border-2 border-dashed bg-black/25 backdrop-blur-xs"
+          style={{borderColor: 'var(--accent)'}}
+        >
+          <div
+            className="rounded-xl border px-6 py-4 text-sm font-semibold shadow-xl"
+            style={{backgroundColor: 'var(--bg-surface)', borderColor: 'var(--accent)'}}
+          >
+            ファイルをドロップして開く
+          </div>
+        </div>
+      )}
+
+      {/* Offline notification */}
+      {!pwa.isOnline && (
+        <div className="fixed bottom-20 left-3 z-40 rounded-lg border px-3 py-1.5 text-xs font-medium shadow-md"
+          style={{backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text-primary)'}}
+        >
+          オフライン動作中（端末キャッシュを使用）
+        </div>
+      )}
+
+      {/* Transient toast */}
+      {toast && (
+        <div
+          className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-lg border px-3.5 py-2 text-xs font-medium shadow-lg"
+          style={{
+            backgroundColor: 'var(--text-primary)',
+            color: 'var(--bg-surface)',
+            borderColor: 'transparent',
+          }}
+        >
+          {toast}
+        </div>
+      )}
+
+      {/* Modals & Drawers */}
+      {showPrintPreview && (
+        <PrintPreviewModal
+          doc={activeDoc}
+          printSettings={printSettings}
+          onChange={setPrintSettings}
+          onClose={() => setShowPrintPreview(false)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsDrawer
+          settings={settings}
+          doc={activeDoc}
+          stats={stats}
+          isInstallable={pwa.isInstallable}
+          isInstalled={pwa.isInstalled}
+          wakeLockSupported={wakeLockSupported}
+          onUpdateSettings={handleUpdateSettings}
+          onLanguageChange={(lang: LanguageId) => updateActiveDoc({language: lang})}
+          onGoToLine={(ln) => editorRef.current?.goToLine(ln)}
+          onTextAction={handleTextAction}
+          onInstallPWA={pwa.install}
+          onOpenApkGuide={() => setShowApkGuide(true)}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {showApkGuide && (
+        <ApkGuideModal
+          isInstallable={pwa.isInstallable}
+          isInstalled={pwa.isInstalled}
+          isIOS={pwa.isIOS}
+          onInstallPWA={pwa.install}
+          onClose={() => setShowApkGuide(false)}
+        />
+      )}
+
+      {showSaveAs && (
+        <SaveAsModal
+          initialName={activeDoc.name}
+          initialEncoding={activeDoc.encoding}
+          initialLineEnding={activeDoc.lineEnding}
+          onConfirm={handleSaveAsConfirm}
+          onClose={() => setShowSaveAs(false)}
+        />
+      )}
+
+      {showEncoding && (
+        <EncodingModal
+          currentEncoding={activeDoc.encoding}
+          currentLineEnding={activeDoc.lineEnding}
+          hasRawBytes={rawBytesRef.current.has(activeDoc.id)}
+          onSelectEncoding={handleSelectEncoding}
+          onSelectLineEnding={(eol) => {
+            updateActiveDoc({lineEnding: eol});
+            showToast(`改行コードを ${eol} に変更しました`);
+          }}
+          onClose={() => setShowEncoding(false)}
+        />
+      )}
+    </div>
+  );
+}

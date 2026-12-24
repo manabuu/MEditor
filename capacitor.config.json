@@ -1,0 +1,15 @@
+{
+  "appId": "jp.fudeedit.editor",
+  "appName": "FudeEdit",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0f1217",
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

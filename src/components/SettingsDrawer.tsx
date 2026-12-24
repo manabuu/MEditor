@@ -1,0 +1,552 @@
+import React, {useState} from 'react';
+import {
+  ArrowDownToLine,
+  Clock,
+  Lock,
+  Smartphone,
+  Sparkles,
+  SunMoon,
+  X,
+} from 'lucide-react';
+import {
+  FONT_OPTIONS,
+  type CursorStats,
+  type EditorDocument,
+  type EditorSettings,
+  type EditorTheme,
+  type LanguageId,
+} from '../types/editor';
+import {LANGUAGES} from '../lib/languages';
+import {formatBytes} from '../lib/encoding';
+
+interface SettingsDrawerProps {
+  settings: EditorSettings;
+  doc: EditorDocument;
+  stats: CursorStats;
+  isInstallable: boolean;
+  isInstalled: boolean;
+  wakeLockSupported: boolean;
+  onUpdateSettings: (patch: Partial<EditorSettings>) => void;
+  onLanguageChange: (lang: LanguageId) => void;
+  onGoToLine: (line: number) => void;
+  onTextAction: (
+    action:
+      | 'toHalfWidth'
+      | 'toFullWidth'
+      | 'toUpper'
+      | 'toLower'
+      | 'sortAsc'
+      | 'sortDesc'
+      | 'dedupe'
+      | 'trimTrailing'
+      | 'formatJson'
+      | 'insertTimestamp'
+  ) => void;
+  onInstallPWA: () => void;
+  onOpenApkGuide: () => void;
+  onClose: () => void;
+}
+
+export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
+  settings,
+  doc,
+  stats,
+  isInstallable,
+  isInstalled,
+  wakeLockSupported,
+  onUpdateSettings,
+  onLanguageChange,
+  onGoToLine,
+  onTextAction,
+  onInstallPWA,
+  onOpenApkGuide,
+  onClose,
+}) => {
+  const [lineInput, setLineInput] = useState(String(stats.line));
+  const [tab, setTab] = useState<'view' | 'tools' | 'info'>('view');
+
+  const toggleRow = (label: string, checked: boolean, onChange: (v: boolean) => void, note?: string) => (
+    <label className="flex min-h-[42px] cursor-pointer items-center justify-between gap-3 py-1.5">
+      <span className="min-w-0">
+        <span className="block text-sm" style={{color: 'var(--text-primary)'}}>
+          {label}
+        </span>
+        {note && (
+          <span className="block text-[11px]" style={{color: 'var(--text-muted)'}}>
+            {note}
+          </span>
+        )}
+      </span>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent)]"
+      />
+    </label>
+  );
+
+  const actionBtn =
+    'flex min-h-[40px] cursor-pointer items-center justify-center rounded-lg border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-stretch sm:justify-end">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <aside
+        className="relative flex max-h-[88dvh] w-full flex-col rounded-t-2xl border shadow-2xl sm:h-full sm:max-h-full sm:max-w-sm sm:rounded-none sm:border-y-0 sm:border-r-0"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-primary)',
+        }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="設定・ツール"
+      >
+        {/* Mobile grab handle */}
+        <div className="flex justify-center pt-2.5 sm:hidden">
+          <div className="h-1 w-10 rounded-full" style={{backgroundColor: 'var(--border-strong)'}} />
+        </div>
+
+        {/* Header */}
+        <div
+          className="flex h-12 shrink-0 items-center justify-between border-b px-4"
+          style={{borderColor: 'var(--border-subtle)'}}
+        >
+          <h2 className="text-sm font-semibold">設定・便利ツール</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="閉じる"
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg hover:bg-[var(--bg-hover)]"
+            style={{color: 'var(--text-secondary)'}}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Segmented tabs */}
+        <div className="shrink-0 px-4 pt-3">
+          <div
+            className="grid grid-cols-3 gap-1 rounded-lg p-1"
+            style={{backgroundColor: 'var(--bg-chrome)'}}
+          >
+            {(
+              [
+                ['view', '表示・フォント'],
+                ['tools', '編集ツール'],
+                ['info', '統計・APK'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className="h-8 cursor-pointer rounded-md text-xs font-medium transition-colors whitespace-nowrap"
+                style={
+                  tab === id
+                    ? {backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)'}
+                    : {color: 'var(--text-secondary)'}
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Scrollable body */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 thin-scrollbar">
+          {tab === 'view' && (
+            <div className="space-y-5">
+              {/* Theme */}
+              <section>
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  <SunMoon className="h-3.5 w-3.5" />
+                  <span>テーマ</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      ['light', 'ライト'],
+                      ['dark', 'ダーク'],
+                      ['sepia', 'セピア'],
+                    ] as Array<[EditorTheme, string]>
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onUpdateSettings({theme: val})}
+                      className="h-9 cursor-pointer rounded-lg border text-xs font-medium transition-colors"
+                      style={{
+                        borderColor: settings.theme === val ? 'var(--accent)' : 'var(--border-subtle)',
+                        backgroundColor: settings.theme === val ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                        color: settings.theme === val ? 'var(--accent)' : 'var(--text-primary)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Font & Size */}
+              <section className="space-y-3 border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                    表示フォント
+                  </label>
+                  <select
+                    value={settings.fontId}
+                    onChange={(e) => onUpdateSettings({fontId: e.target.value})}
+                    className="h-10 w-full rounded-lg border px-2.5 text-sm outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {FONT_OPTIONS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between text-xs">
+                    <span className="font-semibold" style={{color: 'var(--text-secondary)'}}>
+                      フォントサイズ
+                    </span>
+                    <span className="font-mono tabular-nums">{settings.fontSize}px</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({fontSize: Math.max(10, settings.fontSize - 1)})}
+                      className="h-9 w-9 shrink-0 cursor-pointer rounded-lg border text-sm font-semibold hover:bg-[var(--bg-hover)]"
+                      style={{borderColor: 'var(--border-subtle)'}}
+                    >
+                      -
+                    </button>
+                    <input
+                      type="range"
+                      min={10}
+                      max={28}
+                      step={1}
+                      value={settings.fontSize}
+                      onChange={(e) => onUpdateSettings({fontSize: parseInt(e.target.value, 10)})}
+                      className="min-w-0 flex-1 accent-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({fontSize: Math.min(28, settings.fontSize + 1)})}
+                      className="h-9 w-9 shrink-0 cursor-pointer rounded-lg border text-sm font-semibold hover:bg-[var(--bg-hover)]"
+                      style={{borderColor: 'var(--border-subtle)'}}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                      行間
+                    </label>
+                    <select
+                      value={settings.lineHeight}
+                      onChange={(e) => onUpdateSettings({lineHeight: parseFloat(e.target.value)})}
+                      className="h-9 w-full rounded-lg border px-2 text-xs outline-none"
+                      style={{backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)'}}
+                    >
+                      <option value={1.3}>狭い (1.3)</option>
+                      <option value={1.5}>標準 (1.5)</option>
+                      <option value={1.6}>やや広め (1.6)</option>
+                      <option value={1.8}>広め (1.8)</option>
+                      <option value={2.0}>ゆったり (2.0)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                      タブ幅
+                    </label>
+                    <select
+                      value={settings.tabSize}
+                      onChange={(e) => onUpdateSettings({tabSize: parseInt(e.target.value, 10)})}
+                      className="h-9 w-full rounded-lg border px-2 text-xs outline-none"
+                      style={{backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)'}}
+                    >
+                      <option value={2}>2スペース</option>
+                      <option value={4}>4スペース</option>
+                      <option value={8}>8スペース</option>
+                    </select>
+                  </div>
+                </div>
+              </section>
+
+              {/* Display Toggles */}
+              <section className="border-t pt-3" style={{borderColor: 'var(--border-subtle)'}}>
+                <h3 className="mb-1 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  表示オプション
+                </h3>
+                <div className="divide-y" style={{borderColor: 'var(--border-subtle)'}}>
+                  {toggleRow('長い行を折り返す', settings.wordWrap, (v) => onUpdateSettings({wordWrap: v}))}
+                  {toggleRow('行番号を表示', settings.showLineNumbers, (v) => onUpdateSettings({showLineNumbers: v}))}
+                  {toggleRow('ルーラ（桁目盛り）を表示', settings.showRuler, (v) => onUpdateSettings({showRuler: v}))}
+                  {toggleRow('タブ記号（→）を表示', settings.showTabs, (v) => onUpdateSettings({showTabs: v}))}
+                  {toggleRow('改行記号（¶ / ↵）を表示', settings.showNewlines, (v) => onUpdateSettings({showNewlines: v}))}
+                  {toggleRow('スペース（· / □）を表示', settings.showSpaces, (v) => onUpdateSettings({showSpaces: v}), '半角は「·」、全角は「□」')}
+                  {toggleRow('80桁ガイド線を表示', settings.showColGuide, (v) => onUpdateSettings({showColGuide: v}))}
+                  {toggleRow('現在行を強調表示', settings.highlightActiveLine, (v) => onUpdateSettings({highlightActiveLine: v}))}
+                  {toggleRow('下部クイック入力バー', settings.showQuickBar, (v) => onUpdateSettings({showQuickBar: v}))}
+                  {toggleRow('自動インデント', settings.autoIndent, (v) => onUpdateSettings({autoIndent: v}), '括弧・リストの改行を補完')}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {tab === 'tools' && (
+            <div className="space-y-5">
+              {/* Language override */}
+              <section>
+                <label className="mb-1.5 block text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  シンタックス言語
+                </label>
+                <select
+                  value={doc.language}
+                  onChange={(e) => onLanguageChange(e.target.value as LanguageId)}
+                  className="h-10 w-full rounded-lg border px-2.5 text-sm outline-none"
+                  style={{backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)'}}
+                >
+                  {LANGUAGES.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.label} ({l.extensions.map((e) => `.${e}`).join(', ')})
+                    </option>
+                  ))}
+                </select>
+              </section>
+
+              {/* Go to line */}
+              <section className="border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
+                <label className="mb-1.5 block text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  指定行へジャンプ（全 {stats.totalLines} 行）
+                </label>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const n = parseInt(lineInput, 10);
+                    if (Number.isFinite(n) && n >= 1) {
+                      onGoToLine(n);
+                      onClose();
+                    }
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    type="number"
+                    min={1}
+                    max={stats.totalLines}
+                    value={lineInput}
+                    onChange={(e) => setLineInput(e.target.value)}
+                    className="h-10 min-w-0 flex-1 rounded-lg border px-3 text-sm tabular-nums outline-none"
+                    style={{backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)'}}
+                  />
+                  <button
+                    type="submit"
+                    className="h-10 shrink-0 cursor-pointer rounded-lg px-4 text-xs font-semibold"
+                    style={{backgroundColor: 'var(--accent)', color: 'var(--accent-text)'}}
+                  >
+                    移動
+                  </button>
+                </form>
+              </section>
+
+              {/* Text utilities */}
+              <section className="border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>テキスト変換（選択範囲 or 全文）</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('toHalfWidth')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    全角 → 半角
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('toFullWidth')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    半角 → 全角
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('toUpper')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    大文字へ変換
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('toLower')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    小文字へ変換
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('sortAsc')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    行ソート (昇順)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('sortDesc')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    行ソート (降順)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('dedupe')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    重複行を削除
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('trimTrailing')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    末尾空白を削除
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('formatJson')}
+                    className={actionBtn}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    JSON 整形
+                  </button>
+                  <button
+                    type="button"
+                    disabled={settings.readOnly}
+                    onClick={() => onTextAction('insertTimestamp')}
+                    className={`${actionBtn} gap-1`}
+                    style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    日時挿入
+                  </button>
+                </div>
+              </section>
+
+              {/* Safety toggles */}
+              <section className="border-t pt-3" style={{borderColor: 'var(--border-subtle)'}}>
+                <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>閲覧・端末設定</span>
+                </div>
+                {toggleRow('読み取り専用モード', settings.readOnly, (v) => onUpdateSettings({readOnly: v}), '誤タップによる編集を防止')}
+                {wakeLockSupported &&
+                  toggleRow('画面のスリープを防ぐ', settings.keepAwake, (v) => onUpdateSettings({keepAwake: v}), 'コード閲覧中に画面を維持')}
+              </section>
+            </div>
+          )}
+
+          {tab === 'info' && (
+            <div className="space-y-5">
+              {/* Document stats */}
+              <section>
+                <h3 className="mb-2 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  ドキュメント統計
+                </h3>
+                <dl
+                  className="divide-y rounded-lg border text-sm"
+                  style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                >
+                  {[
+                    ['ファイル名', doc.name],
+                    ['文字コード', doc.encoding],
+                    ['改行コード', doc.lineEnding],
+                    ['総行数', `${stats.totalLines.toLocaleString()} 行`],
+                    ['文字数', `${stats.chars.toLocaleString()} 文字`],
+                    ['文字数（空白除く）', `${stats.charsNoSpace.toLocaleString()} 文字`],
+                    ['単語数（概算）', `${stats.words.toLocaleString()} 語`],
+                    ['バイト数（保存時）', formatBytes(stats.bytes)],
+                  ].map(([k, v]) => (
+                    <div key={k} className="flex items-center justify-between gap-2 px-3 py-2">
+                      <dt className="text-xs" style={{color: 'var(--text-secondary)'}}>
+                        {k}
+                      </dt>
+                      <dd className="truncate font-mono text-xs font-medium tabular-nums">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+
+              {/* Android install & APK section */}
+              <section className="space-y-2.5 border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
+                <div className="flex items-center gap-1.5 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  <Smartphone className="h-3.5 w-3.5" />
+                  <span>Android 端末へのインストール</span>
+                </div>
+
+                {!isInstalled && isInstallable && (
+                  <button
+                    type="button"
+                    onClick={onInstallPWA}
+                    className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-semibold"
+                    style={{backgroundColor: 'var(--accent)', color: 'var(--accent-text)'}}
+                  >
+                    <ArrowDownToLine className="h-4 w-4" />
+                    アプリとしてホーム画面に追加
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenApkGuide();
+                  }}
+                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-canvas)'}}
+                >
+                  <Smartphone className="h-4 w-4" />
+                  野良APKビルド・インストール手順を見る
+                </button>
+                <p className="text-[11px] leading-relaxed" style={{color: 'var(--text-muted)'}}>
+                  このアプリはオフライン対応PWAとして今すぐインストールできるほか、同梱の Capacitor 設定ファイルを使って野良APK（.apk）としてパッケージ化できます。
+                </p>
+              </section>
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+};
