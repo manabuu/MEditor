@@ -28,6 +28,7 @@ import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -47,7 +48,7 @@ public class MainActivity extends BridgeActivity {{
         super.onCreate(savedInstanceState);
 
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
 
         int nightMask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         int initialBg = (nightMask == Configuration.UI_MODE_NIGHT_YES)
@@ -75,14 +76,54 @@ public class MainActivity extends BridgeActivity {{
             WebView wv = this.bridge.getWebView();
             wv.addJavascriptInterface(new AndroidPrintBridge(), "AndroidPrint");
             wv.addJavascriptInterface(new AndroidSystemBridge(), "AndroidSystem");
-            wv.post(() -> {{
-                View parent = (wv.getParent() instanceof View) ? (View) wv.getParent() : null;
-                if (parent != null && parent != content) {{
-                    parent.setPadding(0, 0, 0, 0);
-                }}
-                ViewCompat.requestApplyInsets(content != null ? content : wv);
-            }});
         }}
+
+        neutralizeChildInsets();
+    }}
+
+    @Override
+    public void onResume() {{
+        super.onResume();
+        neutralizeChildInsets();
+    }}
+
+    private void resetPaddingAndMargins(View v) {{
+        if (v == null) return;
+        v.setPadding(0, 0, 0, 0);
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) {{
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            if (mlp.leftMargin != 0 || mlp.topMargin != 0 || mlp.rightMargin != 0 || mlp.bottomMargin != 0) {{
+                mlp.setMargins(0, 0, 0, 0);
+                v.setLayoutParams(mlp);
+            }}
+        }}
+    }}
+
+    // Prevent Capacitor 8's SystemBars plugin from double-applying IME/systemBar padding or margins
+    // onto the WebView or its parent CoordinatorLayout (which squishes the WebView to a thin strip).
+    private void neutralizeChildInsets() {{
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        View content = findViewById(android.R.id.content);
+        WebView wv = this.bridge.getWebView();
+        wv.post(() -> {{
+            View parent = (wv.getParent() instanceof View) ? (View) wv.getParent() : null;
+            if (parent != null && parent != content) {{
+                resetPaddingAndMargins(parent);
+                ViewCompat.setOnApplyWindowInsetsListener(parent, (pv, in) -> {{
+                    resetPaddingAndMargins(pv);
+                    return in;
+                }});
+            }}
+            resetPaddingAndMargins(wv);
+            ViewCompat.setOnApplyWindowInsetsListener(wv, (w, in) -> {{
+                resetPaddingAndMargins(w);
+                return in;
+            }});
+            if (content != null) {{
+                ViewCompat.requestApplyInsets(content);
+            }}
+        }});
     }}
 
     private class AndroidSystemBridge {{

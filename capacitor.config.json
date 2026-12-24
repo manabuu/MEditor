@@ -9,6 +9,11 @@
     "captureInput": false,
     "webContentsDebuggingEnabled": false
   },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable"
+    }
+  },
   "server": {
     "androidScheme": "https"
   }
