@@ -4,7 +4,6 @@ import {
   FolderOpen,
   Lock,
   Printer,
-  RotateCcw,
   Save,
   SaveAll,
   Search,
@@ -54,6 +53,14 @@ import {
   trimTrailingSpaces,
 } from './lib/textUtils';
 import {usePWAInstall} from './lib/usePWAInstall';
+import {
+  androidOpenFile,
+  androidSaveNewFile,
+  androidWriteFile,
+  base64ToBytes,
+  hasAndroidFiles,
+  hexToSelectionRgba,
+} from './lib/androidBridge';
 import {CodeEditor, type CodeEditorHandle, type FindOptions} from './components/CodeEditor';
 import {FindReplaceBar} from './components/FindReplaceBar';
 import {QuickBar} from './components/QuickBar';
@@ -336,6 +343,8 @@ export default function App() {
   const activePaneRef = useRef<'primary' | 'secondary'>('primary');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const tabNavRef = useRef<HTMLElement | null>(null);
+  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const fileHandlesRef = useRef<Map<string, FileHandleLike>>(new Map());
   const rawBytesRef = useRef<Map<string, Uint8Array>>(new Map());
   const toastTimerRef = useRef<number | null>(null);
@@ -484,6 +493,34 @@ export default function App() {
       }
     }
   }, [resolvedTheme]);
+
+  // Apply custom selection background color (or restore theme default)
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.selectionColor) {
+      root.style.setProperty(
+        '--editor-selection',
+        hexToSelectionRgba(settings.selectionColor, resolvedTheme === 'dark')
+      );
+    } else {
+      root.style.removeProperty('--editor-selection');
+    }
+  }, [settings.selectionColor, resolvedTheme]);
+
+  // Ensure the active tab (including its right-side close button) is fully visible when switching
+  useEffect(() => {
+    const nav = tabNavRef.current;
+    const tabEl = tabRefs.current.get(activeId);
+    if (!nav || !tabEl) return;
+    const navRect = nav.getBoundingClientRect();
+    const tabRect = tabEl.getBoundingClientRect();
+    const margin = 8;
+    if (tabRect.right + margin > navRect.right) {
+      nav.scrollBy({left: tabRect.right + margin - navRect.right, behavior: 'smooth'});
+    } else if (tabRect.left - margin < navRect.left) {
+      nav.scrollBy({left: tabRect.left - margin - navRect.left, behavior: 'smooth'});
+    }
+  }, [activeId, docs.length]);
 
   const getInitialViewState = useCallback((docId: string) => viewStatesRef.current[docId], []);
 
@@ -659,7 +696,7 @@ export default function App() {
 
   // Open file helpers
   const loadFileBytesIntoTab = useCallback(
-    (name: string, bytes: Uint8Array, handle?: FileHandleLike) => {
+    (name: string, bytes: Uint8Array, handle?: FileHandleLike, fileUri?: string) => {
       const detectedEnc = detectEncoding(bytes);
       const rawText = decodeBytes(bytes, detectedEnc);
       const detectedEol = detectLineEnding(rawText);
@@ -676,6 +713,7 @@ export default function App() {
         lineEnding: detectedEol,
         updatedAt: Date.now(),
         isUntitled: false,
+        ...(fileUri ? {fileUri} : {}),
       };
       rawBytesRef.current.set(newId, bytes);
       if (handle) fileHandlesRef.current.set(newId, handle);
@@ -691,6 +729,19 @@ export default function App() {
 
   const handleOpenFile = useCallback(async () => {
     setShowFileMenu(false);
+
+    if (hasAndroidFiles()) {
+      const res = await androidOpenFile();
+      if (res.cancelled) return;
+      if (res.ok && res.base64 !== undefined) {
+        const bytes = base64ToBytes(res.base64);
+        loadFileBytesIntoTab(res.name || 'untitled.txt', bytes, undefined, res.uri);
+        return;
+      }
+      showToast(res.error ? `ファイルを開けませんでした: ${res.error}` : 'ファイルを開けませんでした');
+      return;
+    }
+
     const picker = (
       window as unknown as {
         showOpenFilePicker?: (opts?: unknown) => Promise<FileHandleLike[]>;
@@ -711,7 +762,7 @@ export default function App() {
       }
     }
     fileInputRef.current?.click();
-  }, [loadFileBytesIntoTab]);
+  }, [loadFileBytesIntoTab, showToast]);
 
   const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -810,6 +861,37 @@ export default function App() {
   const saveDoc = useCallback(
     async (doc: EditorDocument): Promise<boolean> => {
       const bytes = encodeString(doc.content, doc.encoding, doc.lineEnding);
+
+      // Android native Storage Access Framework save (direct overwrite if fileUri exists, else picker)
+      if (hasAndroidFiles()) {
+        if (doc.fileUri) {
+          const writeRes = androidWriteFile(doc.fileUri, bytes);
+          if (writeRes.ok) {
+            rawBytesRef.current.set(doc.id, bytes);
+            updateDocById(doc.id, {savedContent: doc.content, isUntitled: false});
+            showToast(`「${doc.name}」を上書き保存しました (${doc.encoding})`);
+            return true;
+          }
+        }
+        const saveRes = await androidSaveNewFile(doc.name, bytes);
+        if (saveRes.cancelled) return false;
+        if (saveRes.ok && saveRes.uri) {
+          const savedName = saveRes.name || doc.name;
+          rawBytesRef.current.set(doc.id, bytes);
+          updateDocById(doc.id, {
+            name: savedName,
+            language: detectLanguageFromFilename(savedName),
+            savedContent: doc.content,
+            isUntitled: false,
+            fileUri: saveRes.uri,
+          });
+          showToast(`「${savedName}」を保存しました (${doc.encoding})`);
+          return true;
+        }
+        showToast(saveRes.error ? `保存に失敗しました: ${saveRes.error}` : '保存に失敗しました');
+        return false;
+      }
+
       const handle = fileHandlesRef.current.get(doc.id);
 
       if (handle) {
@@ -884,6 +966,28 @@ export default function App() {
     setShowSaveAs(false);
     const bytes = encodeString(activeDoc.content, encoding, eol);
     const nextLang = detectLanguageFromFilename(name);
+
+    if (hasAndroidFiles()) {
+      const saveRes = await androidSaveNewFile(name, bytes);
+      if (saveRes.cancelled) return;
+      if (saveRes.ok && saveRes.uri) {
+        const savedName = saveRes.name || name;
+        rawBytesRef.current.set(activeDoc.id, bytes);
+        updateActiveDoc({
+          name: savedName,
+          encoding,
+          lineEnding: eol,
+          language: detectLanguageFromFilename(savedName),
+          savedContent: activeDoc.content,
+          isUntitled: false,
+          fileUri: saveRes.uri,
+        });
+        showToast(`「${savedName}」を保存しました (${encoding})`);
+        return;
+      }
+      showToast(saveRes.error ? `保存に失敗しました: ${saveRes.error}` : '保存に失敗しました');
+      return;
+    }
 
     const savePicker = (
       window as unknown as {
@@ -1144,15 +1248,6 @@ export default function App() {
                   <SaveAll className="h-4 w-4" />
                   名前を付けて保存
                 </button>
-                <div className="my-1 border-t" style={{borderColor: 'var(--border-subtle)'}} />
-                <button
-                  type="button"
-                  onClick={handleRestoreSamples}
-                  className="flex h-10 w-full cursor-pointer items-center gap-2.5 px-3 text-left text-xs hover:bg-[var(--bg-hover)]"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  サンプルを復元
-                </button>
               </div>
             )}
           </div>
@@ -1278,6 +1373,7 @@ export default function App() {
 
       {/* File tab bar */}
       <nav
+        ref={tabNavRef}
         className="flex h-9 shrink-0 items-end overflow-x-auto border-b px-1 no-scrollbar"
         style={{
           backgroundColor: 'var(--bg-chrome)',
@@ -1291,6 +1387,10 @@ export default function App() {
           return (
             <div
               key={d.id}
+              ref={(el) => {
+                if (el) tabRefs.current.set(d.id, el);
+                else tabRefs.current.delete(d.id);
+              }}
               onClick={() => setActiveId(d.id)}
               role="tab"
               aria-selected={active}

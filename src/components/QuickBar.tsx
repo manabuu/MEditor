@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {
+  ArrowRightToLine,
   Bold,
   CheckSquare,
   ClipboardPaste,
@@ -103,6 +104,16 @@ export const QuickBar: React.FC<QuickBarProps> = ({
       </button>
       <button type="button" onClick={onIndent} disabled={readOnly} title="インデント" className={btnBase}>
         <IndentIncrease className="h-4 w-4" />
+      </button>
+      <button
+        type="button"
+        onClick={() => onInsertText('\t')}
+        disabled={readOnly}
+        title="タブ文字（\t）を挿入"
+        className={`${btnBase} gap-1`}
+      >
+        <ArrowRightToLine className="h-3.5 w-3.5" />
+        <span className="text-[11px]">Tab</span>
       </button>
 
       <div className="mx-0.5 h-5 w-px shrink-0" style={{backgroundColor: 'var(--border-strong)'}} />

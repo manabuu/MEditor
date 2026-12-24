@@ -21,7 +21,7 @@
   --editor-gutter-bg: #f4f6f9;
   --editor-gutter-text: #8590a0;
   --editor-active-line: #eff4fd;
-  --editor-selection: #cfe0ff;
+  --editor-selection: #9dc5ff;
   --editor-whitespace: #bcc5d2;
   --editor-guide: #e2e7ee;
   --editor-match: #ffe08a;
@@ -49,7 +49,7 @@
   --editor-gutter-bg: #12161d;
   --editor-gutter-text: #596578;
   --editor-active-line: #1a212e;
-  --editor-selection: #28416e;
+  --editor-selection: #2e5ca8;
   --editor-whitespace: #3a4557;
   --editor-guide: #232a37;
   --editor-match: #5a4a1b;
@@ -77,7 +77,7 @@
   --editor-gutter-bg: #f3ecdf;
   --editor-gutter-text: #8f7f67;
   --editor-active-line: #efe6d5;
-  --editor-selection: #e3ceb2;
+  --editor-selection: #dbb27c;
   --editor-whitespace: #cbbca3;
   --editor-guide: #e2d7c5;
   --editor-match: #f3dc93;
@@ -170,9 +170,12 @@
 .cm-activeLine {
   background-color: var(--editor-active-line) !important;
 }
-.cm-selectionBackground,
+.cm-editor .cm-selectionBackground,
+.cm-editor .cm-selectionLayer .cm-selectionBackground,
 .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground,
-.cm-content ::selection {
+.cm-editor .cm-content ::selection,
+.cm-editor .cm-line ::selection,
+.cm-editor .cm-content::selection {
   background-color: var(--editor-selection) !important;
 }
 .cm-cursor,

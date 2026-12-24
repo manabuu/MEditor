@@ -193,6 +193,68 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     </button>
                   ))}
                 </div>
+
+                <div className="mt-3 pt-3 border-t" style={{borderColor: 'var(--border-subtle)'}}>
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                      範囲選択の背景色
+                    </span>
+                    {settings.selectionColor && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({selectionColor: ''})}
+                        className="cursor-pointer text-[11px] hover:underline"
+                        style={{color: 'var(--accent)'}}
+                      >
+                        標準に戻す
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      {color: '#3b82f6', label: 'ブルー'},
+                      {color: '#f59e0b', label: 'イエロー'},
+                      {color: '#10b981', label: 'グリーン'},
+                      {color: '#ec4899', label: 'ピンク'},
+                      {color: '#8b5cf6', label: 'パープル'},
+                      {color: '#ef4444', label: 'レッド'},
+                    ].map((preset) => {
+                      const active = settings.selectionColor.toLowerCase() === preset.color;
+                      return (
+                        <button
+                          key={preset.color}
+                          type="button"
+                          title={preset.label}
+                          aria-label={`選択色を${preset.label}にする`}
+                          onClick={() => onUpdateSettings({selectionColor: preset.color})}
+                          className="h-7 w-7 cursor-pointer rounded-full border-2 transition-transform active:scale-95"
+                          style={{
+                            backgroundColor: preset.color,
+                            borderColor: active ? 'var(--text-primary)' : 'transparent',
+                            boxShadow: active ? '0 0 0 2px var(--bg-surface) inset' : 'none',
+                          }}
+                        />
+                      );
+                    })}
+                    <label
+                      className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[11px]"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-canvas)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <input
+                        type="color"
+                        value={settings.selectionColor || '#3b82f6'}
+                        onChange={(e) => onUpdateSettings({selectionColor: e.target.value})}
+                        className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
+                        aria-label="カスタム選択色"
+                      />
+                      <span>自由選択</span>
+                    </label>
+                  </div>
+                </div>
               </section>
 
               {/* Font & Size */}

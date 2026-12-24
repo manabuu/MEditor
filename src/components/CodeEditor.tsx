@@ -52,6 +52,7 @@ import {FONT_OPTIONS} from '../types/editor';
 import {getCodeMirrorLanguage} from '../lib/languages';
 import {buildSyntaxTheme, buildWhitespacePlugin, smartEnterCommand} from '../lib/cmExtensions';
 import {getEncodedByteSize} from '../lib/encoding';
+import {androidReadClipboard, androidWriteClipboard} from '../lib/androidBridge';
 
 export interface FindOptions {
   caseSensitive: boolean;
@@ -416,6 +417,58 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       emitStats(view);
     });
 
+    const scrollCursorIfHidden = () => {
+      const host = hostRef.current;
+      if (!host) return;
+      const activeEl = document.activeElement;
+      if (!view.hasFocus && (!activeEl || !host.contains(activeEl))) return;
+      const head = view.state.selection.main.head;
+      const coords = view.coordsAtPos(head);
+      const rect = view.scrollDOM.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      if (!coords || coords.top < rect.top + 16 || coords.bottom > rect.bottom - 24) {
+        view.dispatch({
+          effects: EditorView.scrollIntoView(head, {y: 'center'}),
+        });
+      }
+    };
+
+    let imeScrollTimer: number | null = null;
+    let imeScrollTimer2: number | null = null;
+    const scheduleScrollToCursor = (delay = 0) => {
+      if (imeScrollTimer) window.clearTimeout(imeScrollTimer);
+      if (imeScrollTimer2) window.clearTimeout(imeScrollTimer2);
+      imeScrollTimer = window.setTimeout(() => {
+        requestAnimationFrame(scrollCursorIfHidden);
+      }, delay);
+      imeScrollTimer2 = window.setTimeout(() => {
+        requestAnimationFrame(scrollCursorIfHidden);
+      }, delay + 180);
+    };
+
+    let lastViewportH = window.visualViewport?.height ?? window.innerHeight;
+    const onViewportResize = () => {
+      const currentH = window.visualViewport?.height ?? window.innerHeight;
+      if (currentH < lastViewportH - 40) {
+        scheduleScrollToCursor(40);
+      }
+      lastViewportH = currentH;
+    };
+    const onAndroidImeChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{imeHeight?: number}>).detail;
+      if (detail && typeof detail.imeHeight === 'number' && detail.imeHeight > 0) {
+        scheduleScrollToCursor(30);
+      }
+    };
+    const onFocusIn = () => {
+      scheduleScrollToCursor(260);
+    };
+
+    window.addEventListener('android-ime-change', onAndroidImeChange);
+    window.addEventListener('resize', onViewportResize);
+    window.visualViewport?.addEventListener('resize', onViewportResize);
+    view.dom.addEventListener('focusin', onFocusIn);
+
     const resizeObs = new ResizeObserver(() => {
       const gutters = view.dom.querySelector('.cm-gutters') as HTMLElement | null;
       setGutterWidth(gutters ? gutters.offsetWidth : 0);
@@ -425,6 +478,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     resizeObs.observe(hostRef.current);
 
     return () => {
+      if (imeScrollTimer) window.clearTimeout(imeScrollTimer);
+      if (imeScrollTimer2) window.clearTimeout(imeScrollTimer2);
+      window.removeEventListener('android-ime-change', onAndroidImeChange);
+      window.removeEventListener('resize', onViewportResize);
+      window.visualViewport?.removeEventListener('resize', onViewportResize);
+      view.dom.removeEventListener('focusin', onFocusIn);
       resizeObs.disconnect();
       view.scrollDOM.removeEventListener('scroll', handleScroll);
       view.destroy();
@@ -689,6 +748,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       if (!view) return false;
       const sel = view.state.selection.main;
       const text = sel.empty ? view.state.doc.lineAt(sel.head).text : view.state.sliceDoc(sel.from, sel.to);
+      const nativeOk = androidWriteClipboard(text);
+      if (nativeOk !== null) return nativeOk;
       try {
         await navigator.clipboard.writeText(text);
         return true;
@@ -703,6 +764,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const from = sel.empty ? view.state.doc.lineAt(sel.head).from : sel.from;
       const to = sel.empty ? view.state.doc.lineAt(sel.head).to : sel.to;
       const text = view.state.sliceDoc(from, to);
+      const nativeOk = androidWriteClipboard(text);
+      if (nativeOk === true) {
+        view.dispatch({changes: {from, to, insert: ''}});
+        view.focus();
+        return true;
+      }
+      if (nativeOk === false) return false;
       try {
         await navigator.clipboard.writeText(text);
         view.dispatch({changes: {from, to, insert: ''}});
@@ -715,6 +783,17 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     paste: async () => {
       const view = viewRef.current;
       if (!view || settings.readOnly) return false;
+      const nativeText = androidReadClipboard();
+      if (nativeText !== null) {
+        if (!nativeText) return false;
+        const sel = view.state.selection.main;
+        view.dispatch({
+          changes: {from: sel.from, to: sel.to, insert: nativeText},
+          selection: {anchor: sel.from + nativeText.length},
+        });
+        view.focus();
+        return true;
+      }
       try {
         const text = await navigator.clipboard.readText();
         if (!text) return false;

@@ -49,10 +49,18 @@ jobs:
         with:
           name: MEditor-apk
           path: MEditor.apk
+      - name: Update release tag to current commit
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -fa latest -m "MEditor Latest Build (${{ github.sha }})"
+          git push origin refs/tags/latest --force
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          target_commitish: ${{ github.sha }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'MEditor Latest Build' }}
           body: |
             Android向けテキスト・コードエディタ **MEditor** の自動ビルドです。

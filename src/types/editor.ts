@@ -1,17 +1,27 @@
 export type LanguageId =
   | 'plaintext'
   | 'markdown'
-  | 'c'
-  | 'cpp'
-  | 'java'
-  | 'python'
   | 'html'
   | 'css'
   | 'javascript'
   | 'typescript'
-  | 'json'
+  | 'php'
   | 'xml'
-  | 'sql';
+  | 'json'
+  | 'c'
+  | 'cpp'
+  | 'csharp'
+  | 'java'
+  | 'python'
+  | 'ruby'
+  | 'perl'
+  | 'vb'
+  | 'vbscript'
+  | 'batch'
+  | 'powershell'
+  | 'sql'
+  | 'ini'
+  | 'tex';
 
 export type FileEncoding = 'UTF-8' | 'UTF-8-BOM' | 'Shift_JIS' | 'EUC-JP' | 'UTF-16LE';
 
@@ -92,6 +102,7 @@ export interface EditorSettings {
   showQuickBar: boolean;
   readOnly: boolean;
   keepAwake: boolean;
+  selectionColor: string;
 }
 
 export interface EditorDocument {
@@ -104,6 +115,7 @@ export interface EditorDocument {
   lineEnding: LineEnding;
   updatedAt: number;
   isUntitled?: boolean;
+  fileUri?: string;
 }
 
 export interface DocViewState {
@@ -169,6 +181,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   showQuickBar: true,
   readOnly: false,
   keepAwake: false,
+  selectionColor: '',
 };
 
 export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
