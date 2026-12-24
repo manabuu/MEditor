@@ -4,6 +4,11 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -16,7 +21,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - name: Install dependencies
         run: npm install
       - name: Build web assets
@@ -33,8 +38,23 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+      - name: Rename APK asset
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk MEditor-debug.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FudeEdit-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: MEditor-debug-apk
+          path: MEditor-debug.apk
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'MEditor Latest Build' }}
+          body: |
+            Android向けテキスト・コードエディタ **MEditor** の自動ビルドです。
+            下の **`MEditor-debug.apk`** をダウンロードして Android 端末で開くとインストールできます（初回は「提供元不明のアプリのインストールを許可」を有効にしてください）。
+
+            コミット: `${{ github.sha }}`
+          files: MEditor-debug.apk
+          prerelease: false
+          make_latest: true

@@ -37,6 +37,11 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -49,16 +54,23 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - run: npm install
       - run: npm run build
       - run: npm install @capacitor/core @capacitor/cli @capacitor/android
       - run: npx cap add android && npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk MEditor-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: FudeEdit-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: MEditor-debug-apk
+          path: MEditor-debug.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: \${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: \${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'MEditor Latest Build' }}
+          files: MEditor-debug.apk
+          make_latest: true
 `;
 
 function downloadTextFile(filename: string, content: string) {

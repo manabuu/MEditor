@@ -72,14 +72,13 @@ Android端末での快適な編集・閲覧・印刷を想定して設計され�
 
 ### 方法2: 野良APK（`.apk`）としてビルド・インストール
 
-#### GitHub Actions で自動ビルド（PC不要）
+#### GitHub Actions で自動ビルド & Releases 公開（PC不要）
 
-1. このリポジトリの **Actions** タブを開く
-2. **Build Android APK** ワークフローを実行（または `main` ブランチへ push）
-3. 完了後、Artifacts の **`FudeEdit-debug-apk`** をダウンロード・解凍
-4. `app-debug.apk` を Android 端末で開いてインストール（初回は「提供元不明のアプリのインストールを許可」を有効化）
+1. `main` ブランチへ push する（または **Actions** タブから **Build Android APK** を実行）
+2. ビルド成功後、リポジトリの **Releases**（`latest` または `v*` タグ）に **`MEditor-debug.apk`** が自動公開されます
+3. `MEditor-debug.apk` を Android 端末でダウンロードして開くとインストールできます（初回は「提供元不明のアプリのインストールを許可」を有効化）
 
-#### ローカル環境でビルド（Node.js 22+ / Java 17 / Android SDK）
+#### ローカル環境でビルド（Node.js 22+ / Java 21 / Android SDK）
 
 ```bash
 npm install
