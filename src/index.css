@@ -443,6 +443,73 @@
 .dark .hljs-tag,
 .dark .hljs-name { color: #5fd3c7; }
 
+/* Forced Light Mode scope for Print Preview & Print Output (overrides .dark / .sepia) */
+.print-light-scope,
+.dark .print-light-scope,
+.sepia .print-light-scope {
+  color-scheme: light;
+  --bg-canvas: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-chrome: #f3f5f8;
+  --bg-hover: #e7ebf0;
+  --border-subtle: #d5dbe3;
+  --border-strong: #b8c1ce;
+  --text-primary: #111111;
+  --text-secondary: #374151;
+  --text-muted: #5b6472;
+  --accent: #2052c7;
+  --accent-soft: #eaf0fd;
+  --code-bg: #f4f6f9;
+  background-color: #ffffff;
+  color: #111111;
+}
+.dark .print-light-scope .hljs-keyword,
+.dark .print-light-scope .hljs-selector-tag,
+.dark .print-light-scope .hljs-title.class_,
+.print-light-scope .hljs-keyword,
+.print-light-scope .hljs-selector-tag,
+.print-light-scope .hljs-title.class_ { color: #b4236f !important; }
+.dark .print-light-scope .hljs-string,
+.dark .print-light-scope .hljs-regexp,
+.dark .print-light-scope .hljs-addition,
+.print-light-scope .hljs-string,
+.print-light-scope .hljs-regexp,
+.print-light-scope .hljs-addition { color: #1a7a42 !important; }
+.dark .print-light-scope .hljs-number,
+.dark .print-light-scope .hljs-literal,
+.dark .print-light-scope .hljs-symbol,
+.dark .print-light-scope .hljs-attr,
+.print-light-scope .hljs-number,
+.print-light-scope .hljs-literal,
+.print-light-scope .hljs-symbol,
+.print-light-scope .hljs-attr { color: #b25000 !important; }
+.dark .print-light-scope .hljs-comment,
+.dark .print-light-scope .hljs-quote,
+.print-light-scope .hljs-comment,
+.print-light-scope .hljs-quote { color: #6e7781 !important; font-style: italic; }
+.dark .print-light-scope .hljs-title.function_,
+.dark .print-light-scope .hljs-function,
+.dark .print-light-scope .hljs-section,
+.print-light-scope .hljs-title.function_,
+.print-light-scope .hljs-function,
+.print-light-scope .hljs-section { color: #2052c7 !important; }
+.dark .print-light-scope .hljs-type,
+.dark .print-light-scope .hljs-built_in,
+.dark .print-light-scope .hljs-variable,
+.print-light-scope .hljs-type,
+.print-light-scope .hljs-built_in,
+.print-light-scope .hljs-variable { color: #6f42c1 !important; }
+.dark .print-light-scope .hljs-tag,
+.dark .print-light-scope .hljs-name,
+.print-light-scope .hljs-tag,
+.print-light-scope .hljs-name { color: #176963 !important; }
+
+.print-light-scope.print-mono *,
+.dark .print-light-scope.print-mono * {
+  color: #111111 !important;
+  background: transparent !important;
+}
+
 /* Print Stylesheet: hides entire app shell and prints only #fude-print-portal */
 #fude-print-portal {
   display: none;
@@ -460,6 +527,7 @@
     overflow: visible !important;
     background: #ffffff !important;
     color: #111111 !important;
+    color-scheme: light !important;
   }
   #root {
     display: none !important;
@@ -471,7 +539,7 @@
     color: #111111 !important;
     font-family: var(--print-font, "JetBrains Mono", "BIZ UDGothic", monospace);
     font-size: var(--print-size, 10pt);
-    line-height: 1.5;
+    line-height: 1.55;
   }
   #fude-print-portal .print-line {
     break-inside: avoid;
@@ -489,6 +557,7 @@
     margin-bottom: 8pt;
     font-size: 8.5pt;
     color: #333333;
+    column-span: all;
   }
   #fude-print-portal .md-preview {
     color: #111111 !important;

@@ -16,6 +16,7 @@ import {
   DEFAULT_PRINT_SETTINGS,
   DEFAULT_SETTINGS,
   type CursorStats,
+  type CustomFontMeta,
   type EditorDocument,
   type EditorSettings,
   type EditorTheme,
@@ -26,6 +27,12 @@ import {
   type ViewMode,
 } from './types/editor';
 import {createStarterDocuments, SAMPLES_VERSION} from './lib/samples';
+import {
+  addCustomFont,
+  listCustomFonts,
+  removeCustomFont,
+  resolveFontFamily,
+} from './lib/customFonts';
 import {
   decodeBytes,
   detectEncoding,
@@ -58,7 +65,7 @@ import {UnsavedChangesModal} from './components/UnsavedChangesModal';
 const STORAGE_DOCS_KEY = 'fudeedit.docs.v1';
 const STORAGE_ACTIVE_KEY = 'fudeedit.active.v1';
 const STORAGE_SETTINGS_KEY = 'fudeedit.settings.v1';
-const STORAGE_PRINT_KEY = 'fudeedit.print.v1';
+const STORAGE_PRINT_KEY = 'fudeedit.print.v2';
 const STORAGE_SAMPLES_VERSION_KEY = 'fudeedit.samplesVersion.v1';
 
 interface FileSystemWritable {
@@ -120,7 +127,20 @@ function loadInitialPrintSettings(): PrintSettings {
   try {
     const raw = localStorage.getItem(STORAGE_PRINT_KEY);
     if (raw) {
-      return {...DEFAULT_PRINT_SETTINGS, ...(JSON.parse(raw) as Partial<PrintSettings>)};
+      const parsed = JSON.parse(raw) as Partial<PrintSettings> & {marginMm?: number};
+      const legacy = typeof parsed.marginMm === 'number' ? parsed.marginMm : undefined;
+      return {
+        ...DEFAULT_PRINT_SETTINGS,
+        ...(legacy !== undefined
+          ? {
+              marginTopMm: legacy,
+              marginRightMm: legacy,
+              marginBottomMm: legacy,
+              marginLeftMm: legacy,
+            }
+          : {}),
+        ...parsed,
+      };
     }
   } catch {
     // ignore
@@ -152,6 +172,7 @@ export default function App() {
   });
   const [settings, setSettings] = useState<EditorSettings>(loadInitialSettings);
   const [printSettings, setPrintSettings] = useState<PrintSettings>(loadInitialPrintSettings);
+  const [customFonts, setCustomFonts] = useState<CustomFontMeta[]>([]);
   const [systemDark, setSystemDark] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -246,6 +267,57 @@ export default function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
+
+  // Load user-imported local font files (.ttf/.otf/.woff/.woff2) from IndexedDB
+  useEffect(() => {
+    let mounted = true;
+    listCustomFonts()
+      .then((list) => {
+        if (mounted) setCustomFonts(list);
+      })
+      .catch(() => {
+        // ignore IndexedDB errors
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleAddCustomFont = useCallback(
+    async (file: File) => {
+      try {
+        const added = await addCustomFont(file);
+        setCustomFonts((prev) => [...prev, added]);
+        setSettings((prev) => ({...prev, fontId: added.id}));
+        showToast(`フォント「${added.name}」を追加・適用しました`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'フォントの読み込みに失敗しました';
+        showToast(msg);
+      }
+    },
+    [showToast]
+  );
+
+  const handleRemoveCustomFont = useCallback(
+    async (id: string) => {
+      const target = customFonts.find((f) => f.id === id);
+      try {
+        await removeCustomFont(id);
+        setCustomFonts((prev) => prev.filter((f) => f.id !== id));
+        setSettings((prev) => (prev.fontId === id ? {...prev, fontId: 'jetbrains-mono'} : prev));
+        setPrintSettings((prev) => (prev.fontId === id ? {...prev, fontId: 'editor'} : prev));
+        if (target) showToast(`フォント「${target.name}」を削除しました`);
+      } catch {
+        showToast('フォントの削除に失敗しました');
+      }
+    },
+    [customFonts, showToast]
+  );
+
+  const editorFontFamily = useMemo(
+    () => resolveFontFamily(settings.fontId, customFonts),
+    [settings.fontId, customFonts]
+  );
 
   const openPrintPreview = useCallback(() => {
     if (isMarkdownDoc) {
@@ -1165,6 +1237,7 @@ export default function App() {
               lineEnding={activeDoc.lineEnding}
               settings={settings}
               resolvedTheme={resolvedTheme}
+              fontFamily={editorFontFamily}
               onFocus={() => {
                 activePaneRef.current = 'primary';
               }}
@@ -1226,6 +1299,7 @@ export default function App() {
                 lineEnding={activeDoc.lineEnding}
                 settings={settings}
                 resolvedTheme={resolvedTheme}
+                fontFamily={editorFontFamily}
                 onFocus={() => {
                   activePaneRef.current = 'secondary';
                 }}
@@ -1401,6 +1475,8 @@ export default function App() {
         <PrintPreviewModal
           doc={activeDoc}
           printSettings={printSettings}
+          editorFontId={settings.fontId}
+          customFonts={customFonts}
           onChange={setPrintSettings}
           onClose={() => setShowPrintPreview(false)}
         />
@@ -1417,6 +1493,9 @@ export default function App() {
           onGoToLine={(ln) => getActiveEditor()?.goToLine(ln)}
           onTextAction={handleTextAction}
           onRestoreSamples={handleRestoreSamples}
+          customFonts={customFonts}
+          onAddCustomFont={handleAddCustomFont}
+          onRemoveCustomFont={handleRemoveCustomFont}
           onClose={() => setShowSettings(false)}
         />
       )}

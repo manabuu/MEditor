@@ -30,6 +30,16 @@ export interface FontOption {
   kind: 'mono' | 'sans' | 'serif';
 }
 
+export interface CustomFontMeta {
+  id: string;
+  name: string;
+  fileName: string;
+  cssFamily: string;
+  mimeType: string;
+  format: 'truetype' | 'opentype' | 'woff' | 'woff2';
+  addedAt: number;
+}
+
 export const FONT_OPTIONS: FontOption[] = [
   {
     id: 'jetbrains-mono',
@@ -103,7 +113,16 @@ export interface PrintSettings {
   colorSyntax: boolean;
   showHeader: boolean;
   fontSizePt: number;
+  fontId: string;
   mode: 'source' | 'rendered';
+  marginTopMm: number;
+  marginRightMm: number;
+  marginBottomMm: number;
+  marginLeftMm: number;
+  lineHeight: number;
+  letterSpacingEm: number;
+  columns: 1 | 2 | 3;
+  columnGapMm: number;
 }
 
 export interface CursorStats {
@@ -142,9 +161,18 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   paperSize: 'A4',
   orientation: 'portrait',
   wrapLines: true,
-  showLineNumbers: true,
+  showLineNumbers: false,
   colorSyntax: true,
-  showHeader: true,
-  fontSizePt: 9.5,
+  showHeader: false,
+  fontSizePt: 10.5,
+  fontId: 'editor',
   mode: 'source',
+  marginTopMm: 20,
+  marginRightMm: 20,
+  marginBottomMm: 20,
+  marginLeftMm: 20,
+  lineHeight: 1.55,
+  letterSpacingEm: 0,
+  columns: 1,
+  columnGapMm: 8,
 };

@@ -98,6 +98,7 @@ interface CodeEditorProps {
   onOpenFindShortcut: () => void;
   onOpenPrintShortcut: () => void;
   onFocus?: () => void;
+  fontFamily?: string;
 }
 
 function countSearchMatches(view: EditorView): {total: number; current: number} {
@@ -143,6 +144,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onOpenFindShortcut,
     onOpenPrintShortcut,
     onFocus,
+    fontFamily,
   },
   ref
 ) {
@@ -200,6 +202,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const [rulerViewportWidth, setRulerViewportWidth] = useState(800);
 
   const fontOption = FONT_OPTIONS.find((f) => f.id === settings.fontId) ?? FONT_OPTIONS[0];
+  const effectiveFontFamily = fontFamily ?? fontOption.family;
 
   const emitStats = (view: EditorView) => {
     const state = view.state;
@@ -503,6 +506,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     encoding,
     resolvedTheme,
     settings.fontId,
+    effectiveFontFamily,
     settings.fontSize,
     settings.lineHeight,
     settings.wordWrap,
@@ -732,7 +736,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       className={`flex h-full w-full flex-col overflow-hidden ${settings.showColGuide ? 'fude-col-guide' : ''}`}
       style={
         {
-          '--editor-font-family': fontOption.family,
+          '--editor-font-family': effectiveFontFamily,
           '--editor-font-size': `${settings.fontSize}px`,
           '--editor-line-height': String(settings.lineHeight),
           '--guide-ch': String(settings.colGuideWidth),

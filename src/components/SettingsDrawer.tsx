@@ -1,15 +1,18 @@
-import React, {useState} from 'react';
+import React, {useRef, useState} from 'react';
 import {
   Clock,
   Lock,
   RotateCcw,
   Sparkles,
   SunMoon,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
   FONT_OPTIONS,
   type CursorStats,
+  type CustomFontMeta,
   type EditorDocument,
   type EditorSettings,
   type LanguageId,
@@ -40,6 +43,9 @@ interface SettingsDrawerProps {
       | 'insertTimestamp'
   ) => void;
   onRestoreSamples: () => void;
+  customFonts: CustomFontMeta[];
+  onAddCustomFont: (file: File) => Promise<void>;
+  onRemoveCustomFont: (id: string) => void;
   onClose: () => void;
 }
 
@@ -53,10 +59,15 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onGoToLine,
   onTextAction,
   onRestoreSamples,
+  customFonts,
+  onAddCustomFont,
+  onRemoveCustomFont,
   onClose,
 }) => {
   const [lineInput, setLineInput] = useState(String(stats.line));
   const [tab, setTab] = useState<'view' | 'tools' | 'info'>('view');
+  const [addingFont, setAddingFont] = useState(false);
+  const fontInputRef = useRef<HTMLInputElement | null>(null);
 
   const toggleRow = (label: string, checked: boolean, onChange: (v: boolean) => void, note?: string) => (
     <label className="flex min-h-[42px] cursor-pointer items-center justify-between gap-3 py-1.5">
@@ -200,12 +211,100 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       color: 'var(--text-primary)',
                     }}
                   >
-                    {FONT_OPTIONS.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.label}
-                      </option>
-                    ))}
+                    <optgroup label="標準フォント">
+                      {FONT_OPTIONS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {customFonts.length > 0 && (
+                      <optgroup label="端末から追加したフォント">
+                        {customFonts.map((cf) => (
+                          <option key={cf.id} value={cf.id}>
+                            {cf.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
+
+                  <input
+                    ref={fontInputRef}
+                    type="file"
+                    accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setAddingFont(true);
+                      try {
+                        await onAddCustomFont(file);
+                      } finally {
+                        setAddingFont(false);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={addingFont}
+                    onClick={() => fontInputRef.current?.click()}
+                    className="mt-2 flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-canvas)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{addingFont ? '読み込み中...' : '端末のフォントファイルを追加 (.ttf 等)'}</span>
+                  </button>
+
+                  {customFonts.length > 0 && (
+                    <div className="mt-2.5 space-y-1.5">
+                      <div className="text-[11px] font-medium" style={{color: 'var(--text-muted)'}}>
+                        追加済みフォント（{customFonts.length} 件）
+                      </div>
+                      <ul className="space-y-1">
+                        {customFonts.map((cf) => (
+                          <li
+                            key={cf.id}
+                            className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              backgroundColor: 'var(--bg-canvas)',
+                            }}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className="truncate font-medium"
+                                style={{fontFamily: `"${cf.cssFamily}", sans-serif`}}
+                              >
+                                {cf.name}
+                              </div>
+                              <div className="truncate text-[10px]" style={{color: 'var(--text-muted)'}}>
+                                {cf.fileName}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`${cf.name} を削除`}
+                              onClick={() => onRemoveCustomFont(cf.id)}
+                              className="flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--danger-soft)]"
+                              style={{
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--danger)',
+                              }}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>削除</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
 
                 <div>
