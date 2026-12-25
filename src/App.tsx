@@ -54,6 +54,7 @@ import {
 } from './lib/textUtils';
 import {usePWAInstall} from './lib/usePWAInstall';
 import {
+  androidConsumePendingFiles,
   androidOpenFile,
   androidSaveNewFile,
   androidWriteFile,
@@ -726,6 +727,57 @@ export default function App() {
     },
     [showToast]
   );
+
+  // Open files passed from Android file managers ("Open with MEditor" / Share)
+  useEffect(() => {
+    const drainIncoming = () => {
+      const items = androidConsumePendingFiles();
+      for (const item of items) {
+        if (!item.ok) {
+          if (item.error) showToast(`外部ファイルを開けませんでした: ${item.error}`);
+          continue;
+        }
+        if (item.uri) {
+          const existing = docsRef.current.find((d) => d.fileUri === item.uri);
+          if (existing) {
+            setActiveId(existing.id);
+            showToast(`「${existing.name}」を表示しました`);
+            continue;
+          }
+        }
+        if (item.base64 !== undefined) {
+          const bytes = base64ToBytes(item.base64);
+          loadFileBytesIntoTab(item.name || 'untitled.txt', bytes, undefined, item.uri);
+        } else if (item.text !== undefined) {
+          const newId = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const normalized = normalizeLineEndings(item.text);
+          const name = item.name || 'shared.txt';
+          const newDoc: EditorDocument = {
+            id: newId,
+            name,
+            content: normalized,
+            savedContent: normalized,
+            language: detectLanguageFromFilename(name),
+            encoding: 'UTF-8',
+            lineEnding: 'LF',
+            updatedAt: Date.now(),
+            isUntitled: true,
+          };
+          setDocs((prev) => [...prev, newDoc]);
+          setActiveId(newId);
+          showToast(`共有テキストを「${name}」で開きました`);
+        }
+      }
+    };
+
+    drainIncoming();
+    const retryTimer = window.setTimeout(drainIncoming, 400);
+    window.addEventListener('android-open-intent', drainIncoming);
+    return () => {
+      window.clearTimeout(retryTimer);
+      window.removeEventListener('android-open-intent', drainIncoming);
+    };
+  }, [loadFileBytesIntoTab, showToast]);
 
   const handleOpenFile = useCallback(async () => {
     setShowFileMenu(false);

@@ -53,8 +53,11 @@ import com.getcapacitor.BridgeActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {{
@@ -66,6 +69,7 @@ public class MainActivity extends BridgeActivity {{
     private String mPendingOpenCallbackId = null;
     private String mPendingSaveCallbackId = null;
     private final Map<String, String> mPendingSaveBase64 = new HashMap<>();
+    private final List<JSONObject> mPendingIncomingFiles = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {{
@@ -112,6 +116,94 @@ public class MainActivity extends BridgeActivity {{
         }}
 
         neutralizeChildInsets();
+        handleIncomingIntent(getIntent(), false);
+    }}
+
+    @Override
+    protected void onNewIntent(Intent intent) {{
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent, true);
+    }}
+
+    private void notifyIncomingFileReady() {{
+        if (this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView wv = this.bridge.getWebView();
+        runOnUiThread(() ->
+            wv.evaluateJavascript("window.dispatchEvent(new CustomEvent('android-open-intent'));", null)
+        );
+    }}
+
+    @SuppressWarnings("deprecation")
+    private void handleIncomingIntent(final Intent intent, final boolean notifyJs) {{
+        if (intent == null) return;
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        final String action = intent.getAction();
+        if (action == null) return;
+
+        Uri uri = null;
+        String sharedText = null;
+
+        if (Intent.ACTION_VIEW.equals(action) || Intent.ACTION_EDIT.equals(action)) {{
+            uri = intent.getData();
+        }} else if (Intent.ACTION_SEND.equals(action)) {{
+            Object streamObj = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (streamObj instanceof Uri) {{
+                uri = (Uri) streamObj;
+            }} else {{
+                CharSequence cs = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if (cs != null) sharedText = cs.toString();
+            }}
+        }}
+
+        if (uri == null && sharedText == null) return;
+
+        // Clear intent so configuration changes don't re-open the same file
+        setIntent(new Intent(Intent.ACTION_MAIN));
+
+        if (sharedText != null) {{
+            try {{
+                JSONObject obj = new JSONObject();
+                obj.put("ok", true);
+                obj.put("name", "shared.txt");
+                obj.put("text", sharedText);
+                synchronized (mPendingIncomingFiles) {{
+                    mPendingIncomingFiles.add(obj);
+                }}
+                if (notifyJs) notifyIncomingFileReady();
+            }} catch (Exception ignored) {{}}
+            return;
+        }}
+
+        final Uri targetUri = uri;
+        tryTakePersistablePermission(targetUri, intent);
+        new Thread(() -> {{
+            JSONObject obj = new JSONObject();
+            try (InputStream is = getContentResolver().openInputStream(targetUri)) {{
+                if (is == null) throw new IllegalStateException("ファイルを読み込めませんでした");
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = is.read(buf)) != -1) {{
+                    baos.write(buf, 0, n);
+                }}
+                String name = queryDisplayName(targetUri);
+                String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                obj.put("ok", true);
+                obj.put("uri", targetUri.toString());
+                obj.put("name", name);
+                obj.put("base64", b64);
+            }} catch (Exception e) {{
+                try {{
+                    obj.put("ok", false);
+                    obj.put("error", e.getMessage() != null ? e.getMessage() : "外部ファイルを開けませんでした");
+                }} catch (Exception ignored) {{}}
+            }}
+            synchronized (mPendingIncomingFiles) {{
+                mPendingIncomingFiles.add(obj);
+            }}
+            notifyIncomingFileReady();
+        }}).start();
     }}
 
     private void notifyImeChanged(final int imeBottomPx) {{
@@ -431,6 +523,18 @@ public class MainActivity extends BridgeActivity {{
             }}
             return obj.toString();
         }}
+
+        @JavascriptInterface
+        public String consumePendingOpenFiles() {{
+            JSONArray arr = new JSONArray();
+            synchronized (mPendingIncomingFiles) {{
+                for (JSONObject obj : mPendingIncomingFiles) {{
+                    arr.put(obj);
+                }}
+                mPendingIncomingFiles.clear();
+            }}
+            return arr.toString();
+        }}
     }}
 
     private class AndroidSystemBridge {{
@@ -571,4 +675,101 @@ def install_android_icons():
     print("Installed MEditor Android launcher icons into all mipmap densities")
 
 
+def patch_android_manifest():
+    manifest_path = "android/app/src/main/AndroidManifest.xml"
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as mf:
+            xml = mf.read()
+    except FileNotFoundError:
+        print(f"Skipping manifest patch: {manifest_path} not found")
+        return
+
+    marker = "<!-- MEDITOR_FILE_INTENTS -->"
+    if marker in xml:
+        print("AndroidManifest.xml already contains MEditor file intent filters")
+        return
+
+    code_exts = [
+        "txt", "log", "csv", "md", "markdown", "mdx",
+        "html", "htm", "xhtml", "css", "scss", "js", "mjs", "cjs", "jsx",
+        "ts", "mts", "tsx", "php", "phtml", "xml", "svg", "json", "jsonc",
+        "c", "h", "cpp", "cc", "cxx", "hpp", "hh", "cs", "java",
+        "py", "pyw", "rb", "rake", "pl", "pm", "vb", "bas", "vbs",
+        "bat", "cmd", "ps1", "psm1", "psd1", "sql",
+        "ini", "inf", "conf", "cfg", "tex", "ltx", "sty", "cls",
+        "yaml", "yml", "toml", "sh",
+    ]
+    path_patterns = []
+    for ext in code_exts:
+        path_patterns.append(f'                <data android:pathPattern=".*\\\\.{ext}" />')
+        if ext in ("txt", "log", "csv", "md", "html", "htm", "xml", "json", "bat", "cmd", "ps1", "sql", "ini", "cfg", "tex", "vb", "vbs", "c", "h", "cpp", "cs", "java", "py", "php", "rb", "pl"):
+            path_patterns.append(f'                <data android:pathPattern=".*\\\\.{ext.upper()}" />')
+    patterns_xml = "\n".join(path_patterns)
+
+    intent_filters = f"""            {marker}
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="application/javascript" />
+                <data android:mimeType="application/x-javascript" />
+                <data android:mimeType="application/ecmascript" />
+                <data android:mimeType="application/x-php" />
+                <data android:mimeType="application/x-httpd-php" />
+                <data android:mimeType="application/x-python" />
+                <data android:mimeType="application/x-ruby" />
+                <data android:mimeType="application/x-perl" />
+                <data android:mimeType="application/sql" />
+                <data android:mimeType="application/x-sql" />
+                <data android:mimeType="application/x-sh" />
+                <data android:mimeType="application/x-bat" />
+                <data android:mimeType="application/x-powershell" />
+                <data android:mimeType="application/x-tex" />
+                <data android:mimeType="application/x-latex" />
+                <data android:mimeType="application/x-ini" />
+                <data android:mimeType="application/toml" />
+                <data android:mimeType="application/yaml" />
+                <data android:mimeType="application/x-yaml" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="application/octet-stream" />
+{patterns_xml}
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+"""
+
+    updated, count = re.subn(
+        r'(<activity[^>]*android:name="\.MainActivity"[^>]*>.*?)(</activity>)',
+        lambda match: match.group(1) + intent_filters + "        " + match.group(2),
+        xml,
+        count=1,
+        flags=re.S,
+    )
+    if count == 0:
+        print("Warning: Could not find .MainActivity in AndroidManifest.xml")
+        return
+
+    with open(manifest_path, "w", encoding="utf-8") as mf:
+        mf.write(updated)
+    print(f"Patched {manifest_path} with text/code VIEW, EDIT, and SEND intent filters")
+
+
+patch_android_manifest()
 install_android_icons()

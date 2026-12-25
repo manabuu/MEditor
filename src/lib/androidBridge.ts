@@ -4,6 +4,7 @@ export interface AndroidOpenFileResult {
   uri?: string;
   name?: string;
   base64?: string;
+  text?: string;
   error?: string;
 }
 
@@ -25,6 +26,7 @@ interface AndroidFilesInterface {
   openFile: (callbackId: string) => void;
   saveNewFile: (callbackId: string, suggestedName: string, mimeType: string, base64Data: string) => void;
   writeFile: (uri: string, base64Data: string) => string;
+  consumePendingOpenFiles?: () => string;
 }
 
 interface WindowWithAndroid extends Window {
@@ -153,6 +155,19 @@ export function androidWriteFile(uri: string, bytes: Uint8Array): AndroidSaveFil
     return JSON.parse(raw) as AndroidSaveFileResult;
   } catch (err) {
     return {ok: false, error: err instanceof Error ? err.message : 'Write failed'};
+  }
+}
+
+export function androidConsumePendingFiles(): AndroidOpenFileResult[] {
+  if (typeof window === 'undefined') return [];
+  const bridge = (window as WindowWithAndroid).AndroidFiles;
+  if (!bridge || typeof bridge.consumePendingOpenFiles !== 'function') return [];
+  try {
+    const raw = bridge.consumePendingOpenFiles();
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as AndroidOpenFileResult[]) : [];
+  } catch {
+    return [];
   }
 }
 
