@@ -1,6 +1,6 @@
 # MEditor (v1.0.0)
 
-Android端末での快適な編集・閲覧・印刷を想定して設計された、オフライン対応のテキスト＆コードエディタです。PWAとしてそのままホーム画面に追加できるほか、同梱の Capacitor 設定および GitHub Actions ワークフローを使って野良APK（`MEditor.apk`）としてビルド・インストールできます。
+Android端末での快適な編集・閲覧・印刷を想定して設計された、オフライン対応のテキスト＆コードエディタです。PWAとしてそのままホーム画面に追加できるほか、同梱の Capacitor 設定および GitHub Actions ワークフローを使ってAPK（`MEditor.apk`）としてビルド・インストールできます。
 
 ## 主な機能
 
@@ -116,7 +116,7 @@ git push origin v1.0.0
 
 オフラインでも起動・編集が可能です。
 
-### 方法2: 野良APK（`MEditor.apk`）としてビルド・インストール
+### 方法2: APK（`MEditor.apk`）としてビルド・インストール
 
 #### GitHub Actions で自動ビルド & Releases 公開（PC不要）
 
