@@ -177,6 +177,7 @@ export interface DocViewState {
 export interface SessionSnapshot {
   viewMode: ViewMode;
   splitRatio: number;
+  splitSwapped?: boolean;
   docStates: Record<string, DocViewState>;
 }
 

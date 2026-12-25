@@ -128,6 +128,7 @@ function loadInitialSession(): SessionSnapshot {
   const fallback: SessionSnapshot = {
     viewMode: getDefaultViewMode(),
     splitRatio: 0.5,
+    splitSwapped: false,
     docStates: {},
   };
   try {
@@ -159,7 +160,8 @@ function loadInitialSession(): SessionSnapshot {
         }
       }
     }
-    return {viewMode: validViewMode, splitRatio, docStates};
+    const splitSwapped = parsed.splitSwapped === true;
+    return {viewMode: validViewMode, splitRatio, splitSwapped, docStates};
   } catch {
     return fallback;
   }
@@ -298,6 +300,7 @@ export default function App() {
   });
   const [viewMode, setViewMode] = useState<ViewMode>(() => initialApp.session.viewMode);
   const [splitRatio, setSplitRatio] = useState<number>(() => initialApp.session.splitRatio);
+  const [splitSwapped, setSplitSwapped] = useState<boolean>(() => initialApp.session.splitSwapped === true);
 
   // Editor state & modals
   const [showFind, setShowFind] = useState(false);
@@ -350,10 +353,12 @@ export default function App() {
   const activeIdRef = useRef<string>(activeId);
   const viewModeRef = useRef<ViewMode>(viewMode);
   const splitRatioRef = useRef<number>(splitRatio);
+  const splitSwappedRef = useRef<boolean>(splitSwapped);
   docsRef.current = docs;
   activeIdRef.current = activeId;
   viewModeRef.current = viewMode;
   splitRatioRef.current = splitRatio;
+  splitSwappedRef.current = splitSwapped;
 
   const pwa = usePWAInstall();
 
@@ -635,6 +640,7 @@ export default function App() {
       const snapshot: SessionSnapshot = {
         viewMode: viewModeRef.current,
         splitRatio: splitRatioRef.current,
+        splitSwapped: splitSwappedRef.current,
         docStates: prunedDocStates,
       };
       localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(snapshot));
@@ -649,7 +655,7 @@ export default function App() {
       persistSessionNow();
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [docs, activeId, viewMode, splitRatio, persistSessionNow]);
+  }, [docs, activeId, viewMode, splitRatio, splitSwapped, persistSessionNow]);
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -1458,7 +1464,21 @@ export default function App() {
               type="button"
               role="tab"
               aria-selected={viewMode === mode}
-              onClick={() => setViewMode(mode)}
+              title={
+                mode === 'split' && viewMode === 'split'
+                  ? isLandscape
+                    ? 'もう一度押すと左右を入れ替え'
+                    : 'もう一度押すと上下を入れ替え'
+                  : undefined
+              }
+              onClick={() => {
+                if (mode === 'split' && viewMode === 'split') {
+                  setSplitSwapped((v) => !v);
+                  showToast(isLandscape ? '左右のウィンドウを入れ替えました' : '上下のウィンドウを入れ替えました');
+                } else {
+                  setViewMode(mode);
+                }
+              }}
               className="h-7 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors"
               style={
                 viewMode === mode
@@ -1620,12 +1640,16 @@ export default function App() {
         {/* Primary Editor Pane */}
         {viewMode !== 'preview' && (
           <section
-            className="min-h-0 min-w-0 overflow-hidden"
+            className={`min-h-0 min-w-0 overflow-hidden ${
+              viewMode === 'split' ? (splitSwapped ? 'order-3 flex-1' : 'order-1') : ''
+            }`}
             style={
               viewMode === 'split'
-                ? isLandscape
-                  ? {width: `${splitRatio * 100}%`, height: '100%'}
-                  : {height: `${splitRatio * 100}%`, width: '100%'}
+                ? splitSwapped
+                  ? undefined
+                  : isLandscape
+                    ? {width: `${splitRatio * 100}%`, height: '100%'}
+                    : {height: `${splitRatio * 100}%`, width: '100%'}
                 : {width: '100%', height: '100%'}
             }
           >
@@ -1669,7 +1693,7 @@ export default function App() {
             role="separator"
             aria-orientation={isLandscape ? 'vertical' : 'horizontal'}
             aria-label="分割サイズを調整"
-            className={`group z-10 flex shrink-0 touch-none items-center justify-center transition-colors hover:bg-[var(--accent-soft)] ${
+            className={`order-2 group z-10 flex shrink-0 touch-none items-center justify-center transition-colors hover:bg-[var(--accent-soft)] ${
               isLandscape
                 ? 'h-full w-2.5 cursor-col-resize border-x'
                 : 'h-2.5 w-full cursor-row-resize border-y'
@@ -1690,7 +1714,18 @@ export default function App() {
 
         {/* Secondary Pane: Markdown preview for .md, independent second editor pane for all other files */}
         {viewMode !== 'editor' && (
-          <section className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          <section
+            className={`min-h-0 min-w-0 overflow-hidden ${
+              viewMode === 'split' && splitSwapped ? 'order-1' : 'order-3 flex-1'
+            }`}
+            style={
+              viewMode === 'split' && splitSwapped
+                ? isLandscape
+                  ? {width: `${splitRatio * 100}%`, height: '100%'}
+                  : {height: `${splitRatio * 100}%`, width: '100%'}
+                : undefined
+            }
+          >
             {isMarkdownDoc ? (
               <PreviewPane
                 ref={previewPaneRef}
