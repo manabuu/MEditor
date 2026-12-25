@@ -3,8 +3,6 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
-  indentLess,
-  indentMore,
   redo,
   redoDepth,
   selectAll,
@@ -50,7 +48,13 @@ import type {
 } from '../types/editor';
 import {FONT_OPTIONS} from '../types/editor';
 import {getCodeMirrorLanguage} from '../lib/languages';
-import {buildSyntaxTheme, buildWhitespacePlugin, smartEnterCommand} from '../lib/cmExtensions';
+import {
+  buildSyntaxTheme,
+  buildWhitespacePlugin,
+  smartEnterCommand,
+  smartIndentLessCommand,
+  smartIndentMoreCommand,
+} from '../lib/cmExtensions';
 import {getEncodedByteSize} from '../lib/encoding';
 import {androidReadClipboard, androidWriteClipboard} from '../lib/androidBridge';
 
@@ -84,6 +88,7 @@ export interface CodeEditorHandle {
   replaceAll: () => number;
   resetHistoryForDoc: (docId: string, content: string) => void;
   getViewSnapshot: () => DocViewState;
+  setScrollRatio: (ratio: number) => void;
 }
 
 interface CodeEditorProps {
@@ -104,6 +109,7 @@ interface CodeEditorProps {
   fontFamily?: string;
   getInitialViewState?: (docId: string) => DocViewState | undefined;
   onViewStateChange?: (docId: string, state: DocViewState) => void;
+  onScrollRatio?: (ratio: number) => void;
 }
 
 function countSearchMatches(view: EditorView): {total: number; current: number} {
@@ -169,6 +175,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     fontFamily,
     getInitialViewState,
     onViewStateChange,
+    onScrollRatio,
   },
   ref
 ) {
@@ -180,6 +187,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
   const lastContentRef = useRef<string>(content);
   const recentLocalContentsRef = useRef<string[]>([]);
   const suppressViewEmitUntilRef = useRef<number>(0);
+  const ignoreSyncScrollUntilRef = useRef<number>(0);
 
   // Latest prop refs for callbacks
   const callbacksRef = useRef({
@@ -191,6 +199,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onOpenPrintShortcut,
     getInitialViewState,
     onViewStateChange,
+    onScrollRatio,
     encoding,
     lineEnding,
     language,
@@ -205,6 +214,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     onOpenPrintShortcut,
     getInitialViewState,
     onViewStateChange,
+    onScrollRatio,
     encoding,
     lineEnding,
     language,
@@ -295,11 +305,21 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           return smartEnterCommand(
             view,
             callbacksRef.current.language === 'markdown',
-            callbacksRef.current.settings.tabSize
+            callbacksRef.current.settings.tabSize,
+            callbacksRef.current.settings.indentStyle
           );
         },
       },
-      {key: 'Tab', run: indentMore, shift: indentLess},
+      {
+        key: 'Tab',
+        run: (view) =>
+          smartIndentMoreCommand(
+            view,
+            callbacksRef.current.settings.tabSize,
+            callbacksRef.current.settings.indentStyle
+          ),
+        shift: (view) => smartIndentLessCommand(view, callbacksRef.current.settings.tabSize),
+      },
     ]);
 
   const buildExtensions = (
@@ -358,7 +378,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       cfg.highlightActiveLine ? [highlightActiveLine(), highlightActiveLineGutter()] : []
     ),
     compartments.readOnly.of([EditorState.readOnly.of(cfg.readOnly), EditorView.editable.of(!cfg.readOnly)]),
-    compartments.tabSize.of([EditorState.tabSize.of(cfg.tabSize), indentUnit.of(' '.repeat(cfg.tabSize))]),
+    compartments.tabSize.of([
+      EditorState.tabSize.of(cfg.tabSize),
+      indentUnit.of(cfg.indentStyle === 'tab' ? '\t' : ' '.repeat(cfg.tabSize)),
+    ]),
     compartments.autoIndent.of(cfg.autoIndent ? indentOnInput() : []),
     EditorView.contentAttributes.of({
       spellcheck: 'false',
@@ -396,6 +419,15 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       if (performance.now() < suppressViewEmitUntilRef.current) return;
       scrollPositionsRef.current.set(currentDocIdRef.current, {scrollTop: top, scrollLeft: left});
       callbacksRef.current.onViewStateChange?.(currentDocIdRef.current, readViewSnapshot(view));
+      if (
+        callbacksRef.current.onScrollRatio &&
+        performance.now() >= ignoreSyncScrollUntilRef.current
+      ) {
+        const maxScroll = view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight;
+        if (maxScroll > 0) {
+          callbacksRef.current.onScrollRatio(Math.max(0, Math.min(1, top / maxScroll)));
+        }
+      }
     };
     view.scrollDOM.addEventListener('scroll', handleScroll, {passive: true});
 
@@ -550,7 +582,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
           ]),
           compartments.tabSize.reconfigure([
             EditorState.tabSize.of(settings.tabSize),
-            indentUnit.of(' '.repeat(settings.tabSize)),
+            indentUnit.of(settings.indentStyle === 'tab' ? '\t' : ' '.repeat(settings.tabSize)),
           ]),
           compartments.autoIndent.reconfigure(settings.autoIndent ? indentOnInput() : []),
         ],
@@ -627,7 +659,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
         ]),
         compartments.tabSize.reconfigure([
           EditorState.tabSize.of(settings.tabSize),
-          indentUnit.of(' '.repeat(settings.tabSize)),
+          indentUnit.of(settings.indentStyle === 'tab' ? '\t' : ' '.repeat(settings.tabSize)),
         ]),
         compartments.autoIndent.reconfigure(settings.autoIndent ? indentOnInput() : []),
       ],
@@ -656,6 +688,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     settings.highlightActiveLine,
     settings.readOnly,
     settings.tabSize,
+    settings.indentStyle,
     settings.autoIndent,
   ]);
 
@@ -735,12 +768,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     },
     indent: () => {
       if (!viewRef.current || settings.readOnly) return;
-      indentMore(viewRef.current);
+      smartIndentMoreCommand(viewRef.current, settings.tabSize, 'space');
       viewRef.current.focus();
     },
     dedent: () => {
       if (!viewRef.current || settings.readOnly) return;
-      indentLess(viewRef.current);
+      smartIndentLessCommand(viewRef.current, settings.tabSize);
       viewRef.current.focus();
     },
     copy: async () => {
@@ -879,6 +912,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
       const view = viewRef.current;
       if (!view) return {cursorFrom: 0, cursorTo: 0, scrollTop: 0, scrollLeft: 0};
       return readViewSnapshot(view);
+    },
+    setScrollRatio: (ratio: number) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const el = view.scrollDOM;
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      if (maxScroll <= 0) return;
+      const clamped = Math.max(0, Math.min(1, ratio));
+      ignoreSyncScrollUntilRef.current = performance.now() + 80;
+      el.scrollTop = clamped * maxScroll;
     },
   }));
 

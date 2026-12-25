@@ -771,5 +771,35 @@ def patch_android_manifest():
     print(f"Patched {manifest_path} with text/code VIEW, EDIT, and SEND intent filters")
 
 
+def patch_android_version():
+    import json
+    gradle_path = "android/app/build.gradle"
+    try:
+        with open("package.json", "r", encoding="utf-8") as pf:
+            pkg_version = str(json.load(pf).get("version", "1.0.0")).strip()
+    except Exception:
+        pkg_version = "1.0.0"
+
+    parts = [int(p) for p in re.findall(r"\d+", pkg_version)[:3]]
+    while len(parts) < 3:
+        parts.append(0)
+    version_code = max(1, parts[0] * 10000 + parts[1] * 100 + parts[2])
+
+    try:
+        with open(gradle_path, "r", encoding="utf-8") as gf:
+            gradle = gf.read()
+    except FileNotFoundError:
+        print(f"Skipping version patch: {gradle_path} not found")
+        return
+
+    gradle_new = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', gradle, count=1)
+    gradle_new = re.sub(r'versionName\s+"[^"]*"', f'versionName "{pkg_version}"', gradle_new, count=1)
+
+    with open(gradle_path, "w", encoding="utf-8") as gf:
+        gf.write(gradle_new)
+    print(f"Synced {gradle_path} version to {pkg_version} (versionCode {version_code})")
+
+
+patch_android_version()
 patch_android_manifest()
 install_android_icons()

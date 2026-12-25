@@ -1,6 +1,7 @@
 import React, {useRef, useState} from 'react';
 import {
   Clock,
+  Download,
   Lock,
   RotateCcw,
   Sparkles,
@@ -10,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  APP_VERSION,
   FONT_OPTIONS,
   type CursorStats,
   type CustomFontMeta,
@@ -20,6 +22,7 @@ import {
 } from '../types/editor';
 import {LANGUAGES} from '../lib/languages';
 import {formatBytes} from '../lib/encoding';
+import {SymbolEditorModal} from './SymbolEditorModal';
 
 interface SettingsDrawerProps {
   settings: EditorSettings;
@@ -46,6 +49,8 @@ interface SettingsDrawerProps {
   customFonts: CustomFontMeta[];
   onAddCustomFont: (file: File) => Promise<void>;
   onRemoveCustomFont: (id: string) => void;
+  onExportSettings: () => void;
+  onImportSettings: () => void;
   onClose: () => void;
 }
 
@@ -62,11 +67,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   customFonts,
   onAddCustomFont,
   onRemoveCustomFont,
+  onExportSettings,
+  onImportSettings,
   onClose,
 }) => {
   const [lineInput, setLineInput] = useState(String(stats.line));
   const [tab, setTab] = useState<'view' | 'tools' | 'info'>('view');
   const [addingFont, setAddingFont] = useState(false);
+  const [showSymbolEditor, setShowSymbolEditor] = useState(false);
   const fontInputRef = useRef<HTMLInputElement | null>(null);
 
   const toggleRow = (label: string, checked: boolean, onChange: (v: boolean) => void, note?: string) => (
@@ -117,7 +125,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           className="flex h-12 shrink-0 items-center justify-between border-b px-4"
           style={{borderColor: 'var(--border-subtle)'}}
         >
-          <h2 className="text-sm font-semibold">設定・便利ツール</h2>
+          <h2 className="text-sm font-semibold">設定・ツール</h2>
           <button
             type="button"
             onClick={onClose}
@@ -138,8 +146,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             {(
               [
                 ['view', '表示・フォント'],
-                ['tools', '編集ツール'],
-                ['info', '統計'],
+                ['tools', '編集'],
+                ['info', 'プロパティ'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -439,6 +447,23 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     </select>
                   </div>
                 </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                    インデント文字（Tabキー）
+                  </label>
+                  <select
+                    value={settings.indentStyle}
+                    onChange={(e) =>
+                      onUpdateSettings({indentStyle: e.target.value === 'space' ? 'space' : 'tab'})
+                    }
+                    className="h-9 w-full rounded-lg border px-2 text-xs outline-none"
+                    style={{backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)'}}
+                  >
+                    <option value="tab">タブ</option>
+                    <option value="space">スペース</option>
+                  </select>
+                </div>
               </section>
 
               {/* Display Toggles */}
@@ -456,7 +481,22 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   {toggleRow('80桁ガイド線を表示', settings.showColGuide, (v) => onUpdateSettings({showColGuide: v}))}
                   {toggleRow('現在行を強調表示', settings.highlightActiveLine, (v) => onUpdateSettings({highlightActiveLine: v}))}
                   {toggleRow('下部クイック入力バー', settings.showQuickBar, (v) => onUpdateSettings({showQuickBar: v}))}
-                  {toggleRow('自動インデント', settings.autoIndent, (v) => onUpdateSettings({autoIndent: v}), '括弧・リストの改行を補完')}
+                  <div className="py-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowSymbolEditor(true)}
+                      className="flex h-9 w-full cursor-pointer items-center justify-center rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-canvas)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      クイック入力バーの記号・MD補助を編集
+                    </button>
+                  </div>
+                  {toggleRow('自動インデント', settings.autoIndent, (v) => onUpdateSettings({autoIndent: v}), '括弧・リストの改行を補完（タブ/スペース維持）')}
+                  {toggleRow('マークダウンのスクロール連動', settings.syncMarkdownScroll, (v) => onUpdateSettings({syncMarkdownScroll: v}), '左右・上下表示でプレビューと同期')}
                 </div>
               </section>
             </div>
@@ -629,15 +669,31 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 {wakeLockSupported &&
                   toggleRow('画面のスリープを防ぐ', settings.keepAwake, (v) => onUpdateSettings({keepAwake: v}), 'コード閲覧中に画面を維持')}
               </section>
+
+              {/* Starter samples recovery */}
+              <section className="border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRestoreSamples();
+                    onClose();
+                  }}
+                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>サンプルファイルを復元</span>
+                </button>
+              </section>
             </div>
           )}
 
           {tab === 'info' && (
             <div className="space-y-5">
-              {/* Document stats */}
+              {/* Document stats & properties */}
               <section>
                 <h3 className="mb-2 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
-                  ドキュメント統計
+                  ファイル情報
                 </h3>
                 <dl
                   className="divide-y rounded-lg border text-sm"
@@ -663,25 +719,66 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </dl>
               </section>
 
-              {/* Starter samples recovery */}
-              <section className="border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onRestoreSamples();
-                    onClose();
-                  }}
-                  className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              {/* App info & settings backup */}
+              <section className="space-y-3 border-t pt-4" style={{borderColor: 'var(--border-subtle)'}}>
+                <h3 className="text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                  アプリ情報
+                </h3>
+                <dl
+                  className="divide-y rounded-lg border text-sm"
                   style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>サンプルファイルを復元</span>
-                </button>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2">
+                    <dt className="text-xs" style={{color: 'var(--text-secondary)'}}>
+                      アプリバージョン
+                    </dt>
+                    <dd className="truncate font-mono text-xs font-medium tabular-nums">{`v${APP_VERSION}`}</dd>
+                  </div>
+                </dl>
+
+                <div className="pt-1">
+                  <div className="mb-1 text-xs font-semibold" style={{color: 'var(--text-secondary)'}}>
+                    設定のエクスポート・インポート
+                  </div>
+                  <p className="mb-2.5 text-[11px]" style={{color: 'var(--text-muted)'}}>
+                    表示・フォント・記号/MD補助・印刷設定をJSONファイルで保存・復元します
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={onExportSettings}
+                      className={`${actionBtn} gap-1.5`}
+                      style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>エクスポート</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onImportSettings}
+                      className={`${actionBtn} gap-1.5`}
+                      style={{borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)'}}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>インポート</span>
+                    </button>
+                  </div>
+                </div>
               </section>
             </div>
           )}
         </div>
       </aside>
+      {showSymbolEditor && (
+        <SymbolEditorModal
+          symbols={settings.quickSymbols}
+          mdItems={settings.quickMdItems}
+          onSave={(nextSymbols, nextMdItems) =>
+            onUpdateSettings({quickSymbols: nextSymbols, quickMdItems: nextMdItems})
+          }
+          onClose={() => setShowSymbolEditor(false)}
+        />
+      )}
     </div>
   );
 };

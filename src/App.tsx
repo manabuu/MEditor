@@ -62,10 +62,16 @@ import {
   hasAndroidFiles,
   hexToSelectionRgba,
 } from './lib/androidBridge';
+import {
+  buildSettingsBackupJson,
+  parseSettingsBackupJson,
+  sanitizeEditorSettings,
+  sanitizePrintSettings,
+} from './lib/settingsTransfer';
 import {CodeEditor, type CodeEditorHandle, type FindOptions} from './components/CodeEditor';
 import {FindReplaceBar} from './components/FindReplaceBar';
 import {QuickBar} from './components/QuickBar';
-import {PreviewPane} from './components/PreviewPane';
+import {PreviewPane, type PreviewPaneHandle} from './components/PreviewPane';
 import {PrintPreviewModal} from './components/PrintPreviewModal';
 import {SettingsDrawer} from './components/SettingsDrawer';
 import {SaveAsModal} from './components/SaveAsModal';
@@ -107,7 +113,7 @@ function createEmptyUntitledDoc(): EditorDocument {
     savedContent: '',
     language: 'plaintext',
     encoding: 'UTF-8',
-    lineEnding: 'LF',
+    lineEnding: 'CRLF',
     updatedAt: Date.now(),
     isUntitled: true,
   };
@@ -234,7 +240,7 @@ function loadInitialSettings(): EditorSettings {
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
     if (raw) {
-      return {...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<EditorSettings>)};
+      return sanitizeEditorSettings(JSON.parse(raw)).settings;
     }
   } catch {
     // ignore
@@ -246,20 +252,7 @@ function loadInitialPrintSettings(): PrintSettings {
   try {
     const raw = localStorage.getItem(STORAGE_PRINT_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PrintSettings> & {marginMm?: number};
-      const legacy = typeof parsed.marginMm === 'number' ? parsed.marginMm : undefined;
-      return {
-        ...DEFAULT_PRINT_SETTINGS,
-        ...(legacy !== undefined
-          ? {
-              marginTopMm: legacy,
-              marginRightMm: legacy,
-              marginBottomMm: legacy,
-              marginLeftMm: legacy,
-            }
-          : {}),
-        ...parsed,
-      };
+      return sanitizePrintSettings(JSON.parse(raw)).printSettings;
     }
   } catch {
     // ignore
@@ -341,8 +334,10 @@ export default function App() {
 
   const editorRef = useRef<CodeEditorHandle | null>(null);
   const secondaryEditorRef = useRef<CodeEditorHandle | null>(null);
+  const previewPaneRef = useRef<PreviewPaneHandle | null>(null);
   const activePaneRef = useRef<'primary' | 'secondary'>('primary');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const settingsImportInputRef = useRef<HTMLInputElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const tabNavRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -441,6 +436,93 @@ export default function App() {
     },
     [customFonts, showToast]
   );
+
+  const applyImportedSettingsText = useCallback(
+    (text: string) => {
+      const parsed = parseSettingsBackupJson(text, customFonts);
+      if (!parsed.ok) {
+        showToast(parsed.error);
+        return;
+      }
+      setSettings(parsed.settings);
+      if (parsed.printSettings) {
+        setPrintSettings(parsed.printSettings);
+      }
+      showToast(
+        parsed.fallbackFontUsed
+          ? '設定をインポートしました（未導入フォントは標準に変更）'
+          : '設定をインポートしました'
+      );
+    },
+    [customFonts, showToast]
+  );
+
+  const handleExportSettings = useCallback(async () => {
+    const json = buildSettingsBackupJson(settings, printSettings);
+    const bytes = new TextEncoder().encode(json);
+    const filename = 'meditor-settings.json';
+
+    if (hasAndroidFiles()) {
+      const res = await androidSaveNewFile(filename, bytes);
+      if (res.cancelled) return;
+      if (res.ok) {
+        showToast('設定をエクスポートしました');
+      } else {
+        showToast(res.error ? `エクスポート失敗: ${res.error}` : '設定のエクスポートに失敗しました');
+      }
+      return;
+    }
+
+    const savePicker = (
+      window as unknown as {
+        showSaveFilePicker?: (opts?: unknown) => Promise<FileHandleLike>;
+      }
+    ).showSaveFilePicker;
+
+    if (typeof savePicker === 'function') {
+      try {
+        const handle = await savePicker({suggestedName: filename});
+        const writable = await handle.createWritable();
+        await writable.write(bytes);
+        await writable.close();
+        showToast('設定をエクスポートしました');
+        return;
+      } catch (err) {
+        if ((err as {name?: string})?.name === 'AbortError') return;
+      }
+    }
+
+    downloadBlob(bytes, filename);
+    showToast('設定をエクスポートしました');
+  }, [settings, printSettings, showToast]);
+
+  const handleImportSettings = useCallback(async () => {
+    if (hasAndroidFiles()) {
+      const res = await androidOpenFile();
+      if (res.cancelled) return;
+      if (res.ok && res.base64 !== undefined) {
+        const bytes = base64ToBytes(res.base64);
+        const text = new TextDecoder('utf-8').decode(bytes);
+        applyImportedSettingsText(text);
+        return;
+      }
+      showToast(res.error ? `インポート失敗: ${res.error}` : '設定ファイルの読み込みに失敗しました');
+      return;
+    }
+    settingsImportInputRef.current?.click();
+  }, [applyImportedSettingsText, showToast]);
+
+  const handleSettingsFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      applyImportedSettingsText(text);
+    } catch {
+      showToast('設定ファイルの読み込みに失敗しました');
+    }
+  };
 
   const editorFontFamily = useMemo(
     () => resolveFontFamily(settings.fontId, customFonts),
@@ -759,7 +841,7 @@ export default function App() {
             savedContent: normalized,
             language: detectLanguageFromFilename(name),
             encoding: 'UTF-8',
-            lineEnding: 'LF',
+            lineEnding: 'CRLF',
             updatedAt: Date.now(),
             isUntitled: true,
           };
@@ -846,7 +928,7 @@ export default function App() {
       savedContent: '',
       language: 'plaintext',
       encoding: 'UTF-8',
-      lineEnding: 'LF',
+      lineEnding: 'CRLF',
       updatedAt: Date.now(),
       isUntitled: true,
     };
@@ -1220,6 +1302,13 @@ export default function App() {
         className="hidden"
         onChange={handleFileInputChange}
       />
+      <input
+        ref={settingsImportInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={handleSettingsFileChange}
+      />
 
       {/* Compact single-row Top App Bar */}
       <header
@@ -1555,6 +1644,11 @@ export default function App() {
               }}
               getInitialViewState={getInitialViewState}
               onViewStateChange={handleViewStateChange}
+              onScrollRatio={
+                viewMode === 'split' && isMarkdownDoc && settings.syncMarkdownScroll
+                  ? (ratio) => previewPaneRef.current?.setScrollRatio(ratio)
+                  : undefined
+              }
               onContentChange={(nextText) => updateActiveDoc({content: nextText})}
               onStatsChange={setStats}
               onHistoryStateChange={(u, r) => {
@@ -1599,9 +1693,15 @@ export default function App() {
           <section className="min-h-0 min-w-0 flex-1 overflow-hidden">
             {isMarkdownDoc ? (
               <PreviewPane
+                ref={previewPaneRef}
                 docName={activeDoc.name}
                 content={activeDoc.content}
                 theme={resolvedTheme}
+                onScrollRatio={
+                  viewMode === 'split' && settings.syncMarkdownScroll
+                    ? (ratio) => editorRef.current?.setScrollRatio(ratio)
+                    : undefined
+                }
               />
             ) : (
               <CodeEditor
@@ -1636,6 +1736,8 @@ export default function App() {
       {settings.showQuickBar && viewMode !== 'preview' && (
         <QuickBar
           language={activeDoc.language}
+          symbols={settings.quickSymbols}
+          mdItems={settings.quickMdItems}
           canUndo={canUndo}
           canRedo={canRedo}
           readOnly={settings.readOnly}
@@ -1675,7 +1777,7 @@ export default function App() {
             type="button"
             onClick={() => setShowSettings(true)}
             className="cursor-pointer whitespace-nowrap hover:underline"
-            title="行へジャンプ / 統計"
+            title="行へジャンプ / プロパティ"
           >
             L:{stats.line} C:{stats.col}
           </button>
@@ -1810,6 +1912,8 @@ export default function App() {
           customFonts={customFonts}
           onAddCustomFont={handleAddCustomFont}
           onRemoveCustomFont={handleRemoveCustomFont}
+          onExportSettings={handleExportSettings}
+          onImportSettings={handleImportSettings}
           onClose={() => setShowSettings(false)}
         />
       )}

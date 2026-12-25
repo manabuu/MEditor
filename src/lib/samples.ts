@@ -1,35 +1,41 @@
 import type {EditorDocument} from '../types/editor';
 
-export const SAMPLES_VERSION = 2;
+export const SAMPLES_VERSION = 4;
 
-const WELCOME_MD = `# MEditor へようこそ
+const WELCOME_MD = `# MEditor v1.0.0 へようこそ
 
-Android端末での編集・閲覧・印刷を快適に行えるテキスト＆コードエディタです。画面上部のタブで表示を切り替えられます。
+Android端末での編集・閲覧・印刷を快適に行える、オフライン対応のテキスト＆コードエディタです。画面上部のタブで表示を切り替えられます。
 
 - **編集**: エディタ単体で編集します
-- **左右 / 上下**: 横向きでは左右分割、縦向きでは上下分割で表示します（Markdown は編集＋プレビュー、その他のファイルは同じ文書を2画面で分割編集）
+- **左右 / 上下**: 横向きでは左右分割、縦向きでは上下分割で表示します（Markdown は編集＋プレビューでスクロール連動 ON/OFF 対応、その他のファイルは同じ文書を2画面で分割編集）
 - **表示**（Markdown のみ）: プレビューのみを表示します。この状態で印刷ボタンを押すとプレビューが印刷されます
 
 ## 主な機能
 
-- [x] 長い行の画面端折り返し・折り返し印刷プレビュー
-- [x] C / C++ / Java / Python / HTML / CSS / JavaScript / TypeScript / JSON / SQL / XML のシンタックスハイライト
-- [x] Markdown プレビュー（テーブル・コードブロック・図描画）＆入力補助バー
-- [x] UTF-8 / UTF-8 (BOM) / Shift_JIS / EUC-JP / UTF-16LE の読込・変換保存
-- [x] テーマ設定（端末連動・ライト・ダーク・セピア）※「設定・ツール」から変更
-- [x] 行番号・タブ・改行・スペース・ルーラ・桁ガイドの表示切替
-- [x] 自動インデント、検索・置換（正規表現・大文字小文字区別）
+- [x] Web・プログラム・スクリプト・設定ファイルなど **23種** のシンタックスハイライト
+- [x] Android ファイラーの「このアプリで開く」・共有メニューから直接オープン＆上書き保存
+- [x] 保存先フォルダ指定・新規保存・上書き保存（Storage Access Framework 対応、新規ファイルの初期改行は **CRLF**）
+- [x] アプリ終了時のタブ・内容・カーソル・スクロール位置を自動復元（未入力の新規ファイルは除く）
+- [x] 端末内のフォントファイル（\`.ttf\` / \`.otf\` / \`.woff\` / \`.woff2\`）の追加・削除（内部保存のため追加後は元ファイル削除可）
+- [x] 範囲選択の背景色カスタマイズ、タブ/改行/スペース/ルーラ表示切替
+- [x] 下部クイック入力バー（スペースの **インデント** ボタンと **タブ挿入 \`→|\`** ボタンを分離、**記号** と **MD補助** の追加・削除・並び替え対応）
+- [x] Tabキーと自動インデントを分離（Tabキーは設定の「タブ / スペース」を厳守、Enter時はタブ/スペース維持・インデントのみ行の改行時は前行の空白を消去して次行へ引き継ぎ）
+- [x] Markdown プレビュー（テーブル・タスクリスト・コードブロック・図描画）＆双方向スクロール連動（ON/OFF切替対応）
+- [x] 印刷プレビュー・印刷（ライトモード出力・文字サイズ初期値 \`10.5pt\`・上下左右個別余白 \`20mm\`・行番号/ヘッダー初期値 OFF・前回設定を記憶）
+- [x] UTF-8 / UTF-8 (BOM) / Shift_JIS / EUC-JP / UTF-16LE の自動判定・変換保存
+- [x] 検索・置換（正規表現・大文字小文字区別・単語単位）、未保存タブの保存確認ダイアログ
+- [x] 設定のエクスポート・インポート（JSON保存・復元）
 
 ## 図サンプル
 
 \`\`\`mermaid
 flowchart LR
-    A[ファイルを開く] --> B{文字コード自動判定}
+    A[ファイラー / ファイルを開く] --> B{文字コード自動判定}
     B -->|UTF-8| C[エディタ編集]
     B -->|Shift_JIS| C
     C --> D[Markdown プレビュー]
     C --> E[印刷プレビュー]
-    C --> F[上書き / 名前を付けて保存]
+    C --> F[上書き / 保存先を指定して保存]
 \`\`\`
 
 \`\`\`mermaid
@@ -43,19 +49,16 @@ sequenceDiagram
     E->>S: 選択中の文字コードで保存
 \`\`\`
 
-## 対応言語の簡易一覧
+## 対応言語
 
-| 言語 | 拡張子 | ハイライト | プレビュー |
-| --- | --- | --- | --- |
-| C / C++ | \`.c\`, \`.h\`, \`.cpp\` | 対応 | - |
-| Java | \`.java\` | 対応 | - |
-| Python | \`.py\` | 対応 | - |
-| HTML | \`.html\`, \`.htm\` | 対応 | - |
-| CSS | \`.css\` | 対応 | - |
-| JavaScript / TS | \`.js\`, \`.ts\` | 対応 | - |
-| Markdown | \`.md\` | 対応 | 対応 |
+| 分類 | 言語・主な拡張子 |
+| --- | --- |
+| Web制作系 | HTML (\`.html\`, \`.htm\`), CSS (\`.css\`, \`.scss\`), JavaScript (\`.js\`, \`.mjs\`, \`.cjs\`, \`.jsx\`), TypeScript (\`.ts\`, \`.mts\`, \`.tsx\`), PHP (\`.php\`, \`.phtml\`, \`.php5\`, \`.php8\`), XML / SVG (\`.xml\`, \`.svg\`, \`.xhtml\`), JSON (\`.json\`, \`.jsonc\`) |
+| プログラミング | C (\`.c\`, \`.h\`), C++ (\`.cpp\`, \`.cc\`, \`.cxx\`, \`.hpp\`, \`.hh\`), C# (\`.cs\`), Java (\`.java\`), Python (\`.py\`, \`.pyw\`), Ruby (\`.rb\`, \`.rake\`), Perl (\`.pl\`, \`.pm\`), Visual Basic (\`.vb\`, \`.bas\`), VBScript (\`.vbs\`) |
+| スクリプト・コマンド | Windowsバッチ (\`.bat\`, \`.cmd\`), PowerShell (\`.ps1\`, \`.psm1\`, \`.psd1\`), SQL (\`.sql\`) |
+| 文書・設定 | Markdown (\`.md\`, \`.markdown\`, \`.mdx\` プレビュー対応), INI (\`.ini\`, \`.inf\`, \`.conf\`), TeX (\`.tex\`, \`.ltx\`, \`.sty\`, \`.cls\`), プレーンテキスト (\`.txt\`, \`.log\`, \`.csv\`, \`.cfg\`) |
 
-> 長い行の折り返しテスト用: 画面幅を超えるとても長いテキスト行でも「折り返し」をオンにすると右端で自動的に折り返され、印刷プレビューや実際の印刷でも見切れずに紙面へ美しく収まります。
+> 設定・テーマ・フォント・インデント文字・記号/MD補助・スクロール連動は、右上の「設定・ツール」→ **表示・フォント** から変更できます。サンプルファイルの復元は **編集** タブの一番下、設定のエクスポート・インポートとバージョン確認は **プロパティ** タブの **アプリ情報** にあります。
 `;
 
 const SAMPLE_PYTHON = `#!/usr/bin/env python3
@@ -124,7 +127,7 @@ export function createStarterDocuments(): EditorDocument[] {
       savedContent: WELCOME_MD,
       language: 'markdown',
       encoding: 'UTF-8',
-      lineEnding: 'LF',
+      lineEnding: 'CRLF',
       updatedAt: now,
     },
     {
@@ -134,7 +137,7 @@ export function createStarterDocuments(): EditorDocument[] {
       savedContent: SAMPLE_PYTHON,
       language: 'python',
       encoding: 'UTF-8',
-      lineEnding: 'LF',
+      lineEnding: 'CRLF',
       updatedAt: now,
     },
     {

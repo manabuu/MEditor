@@ -9,7 +9,7 @@ import {
   WidgetType,
 } from '@codemirror/view';
 import {tags as t} from '@lezer/highlight';
-import type {EditorTheme} from '../types/editor';
+import type {EditorTheme, IndentStyle} from '../types/editor';
 
 export function buildSyntaxTheme(theme: EditorTheme): Extension {
   if (theme === 'dark') {
@@ -168,19 +168,105 @@ export function buildWhitespacePlugin(options: {
   );
 }
 
-/**
- * Smart Enter for Markdown lists & blockquotes plus bracket/colon auto-indent.
- */
-export function smartEnterCommand(view: EditorView, isMarkdown: boolean, tabSize: number): boolean {
+export function detectUseTabIndent(
+  view: EditorView,
+  lineNumber: number,
+  preferredStyle: IndentStyle
+): boolean {
+  const doc = view.state.doc;
+  const currentText = doc.line(lineNumber).text;
+  if (currentText.startsWith('\t')) return true;
+  if (currentText.startsWith(' ')) return false;
+
+  // Scan nearby lines (above first, then below) to match existing file indentation
+  for (let ln = lineNumber - 1; ln >= Math.max(1, lineNumber - 40); ln--) {
+    const t = doc.line(ln).text;
+    if (t.startsWith('\t')) return true;
+    if (t.startsWith('  ')) return false;
+  }
+  for (let ln = lineNumber + 1; ln <= Math.min(doc.lines, lineNumber + 40); ln++) {
+    const t = doc.line(ln).text;
+    if (t.startsWith('\t')) return true;
+    if (t.startsWith('  ')) return false;
+  }
+  return preferredStyle === 'tab';
+}
+
+export function smartIndentMoreCommand(
+  view: EditorView,
+  tabSize: number,
+  style: IndentStyle
+): boolean {
   const {state} = view;
   const sel = state.selection.main;
-  if (!sel.empty) return false;
-  const line = state.doc.lineAt(sel.head);
-  const before = line.text.slice(0, sel.head - line.from);
-  const indentMatch = /^([ \t]*)/.exec(line.text);
+  const startLine = state.doc.lineAt(sel.from);
+  const endLine = state.doc.lineAt(sel.to);
+  const unit = style === 'tab' ? '\t' : ' '.repeat(tabSize);
+
+  if (sel.empty) {
+    view.dispatch({
+      changes: {from: sel.from, to: sel.to, insert: unit},
+      selection: {anchor: sel.from + unit.length},
+      userEvent: 'input',
+    });
+    return true;
+  }
+
+  const changes: Array<{from: number; to: number; insert: string}> = [];
+  for (let ln = startLine.number; ln <= endLine.number; ln++) {
+    const line = state.doc.line(ln);
+    // Avoid indenting a trailing empty line of a selection
+    if (ln > startLine.number && sel.to === line.from) break;
+    changes.push({from: line.from, to: line.from, insert: unit});
+  }
+  view.dispatch({changes, userEvent: 'input.indent'});
+  return true;
+}
+
+export function smartIndentLessCommand(view: EditorView, tabSize: number): boolean {
+  const {state} = view;
+  const sel = state.selection.main;
+  const startLine = state.doc.lineAt(sel.from);
+  const endLine = state.doc.lineAt(sel.to);
+  const changes: Array<{from: number; to: number; insert: string}> = [];
+
+  for (let ln = startLine.number; ln <= endLine.number; ln++) {
+    const line = state.doc.line(ln);
+    if (ln > startLine.number && sel.to === line.from) break;
+    if (line.text.startsWith('\t')) {
+      changes.push({from: line.from, to: line.from + 1, insert: ''});
+    } else {
+      let removeCount = 0;
+      while (removeCount < tabSize && removeCount < line.text.length && line.text[removeCount] === ' ') {
+        removeCount++;
+      }
+      if (removeCount > 0) {
+        changes.push({from: line.from, to: line.from + removeCount, insert: ''});
+      }
+    }
+  }
+  if (changes.length === 0) return true;
+  view.dispatch({changes, userEvent: 'delete.dedent'});
+  return true;
+}
+
+/**
+ * Smart Enter for Markdown lists & blockquotes plus literal tab/space auto-indent preservation.
+ */
+export function smartEnterCommand(
+  view: EditorView,
+  isMarkdown: boolean,
+  tabSize: number,
+  preferredStyle: IndentStyle = 'tab'
+): boolean {
+  const {state} = view;
+  const sel = state.selection.main;
+  const line = state.doc.lineAt(sel.from);
+  const before = line.text.slice(0, sel.from - line.from);
+  const indentMatch = /^([ \t]*)/.exec(before);
   const baseIndent = indentMatch ? indentMatch[1] : '';
 
-  if (isMarkdown) {
+  if (sel.empty && isMarkdown) {
     // Task list continuation
     const taskMatch = /^([ \t]*)([-*+]) \[([ xX])\] (.*)$/.exec(before);
     if (taskMatch) {
@@ -230,8 +316,9 @@ export function smartEnterCommand(view: EditorView, isMarkdown: boolean, tabSize
 
   // Code extra indent after {, :, (, [
   const trimmed = before.trimEnd();
-  if (trimmed.endsWith('{') || trimmed.endsWith(':') || trimmed.endsWith('(') || trimmed.endsWith('[')) {
-    const unit = ' '.repeat(tabSize);
+  if (sel.empty && (trimmed.endsWith('{') || trimmed.endsWith(':') || trimmed.endsWith('(') || trimmed.endsWith('['))) {
+    const useTabIndent = detectUseTabIndent(view, line.number, preferredStyle);
+    const unit = useTabIndent ? '\t' : ' '.repeat(tabSize);
     const after = line.text.slice(sel.head - line.from);
     if (
       (trimmed.endsWith('{') && after.startsWith('}')) ||
@@ -253,5 +340,25 @@ export function smartEnterCommand(view: EditorView, isMarkdown: boolean, tabSize
     return true;
   }
 
-  return false;
+  // On an indent-only line, clear the whitespace on the current line and carry it verbatim to the next line
+  if (sel.empty && before.length > 0 && /^[ \t]+$/.test(line.text)) {
+    const insert = `\n${baseIndent}`;
+    view.dispatch({
+      changes: {from: line.from, to: sel.to, insert},
+      selection: {anchor: line.from + insert.length},
+      scrollIntoView: true,
+      userEvent: 'input',
+    });
+    return true;
+  }
+
+  // Always preserve exact leading tabs/spaces verbatim instead of letting CodeMirror convert to indentUnit spaces
+  const insert = `\n${baseIndent}`;
+  view.dispatch({
+    changes: {from: sel.from, to: sel.to, insert},
+    selection: {anchor: sel.from + insert.length},
+    scrollIntoView: true,
+    userEvent: 'input',
+  });
+  return true;
 }

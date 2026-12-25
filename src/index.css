@@ -50,7 +50,7 @@
   --editor-gutter-text: #596578;
   --editor-active-line: #1a212e;
   --editor-selection: #2e5ca8;
-  --editor-whitespace: #3a4557;
+  --editor-whitespace: #596578;
   --editor-guide: #232a37;
   --editor-match: #5a4a1b;
   --editor-match-current: #9c6f18;
@@ -200,7 +200,7 @@
 .fude-ws-eol {
   color: var(--editor-whitespace);
   font-size: 0.78em;
-  opacity: 0.8;
+  opacity: 0.95;
   pointer-events: none;
   user-select: none;
   margin-left: 1px;
@@ -216,7 +216,7 @@
   top: 0;
   color: var(--editor-whitespace);
   font-size: 0.78em;
-  opacity: 0.8;
+  opacity: 0.95;
   pointer-events: none;
 }
 .fude-ws-space {
@@ -230,7 +230,7 @@
   text-align: center;
   color: var(--editor-whitespace);
   pointer-events: none;
-  opacity: 0.7;
+  opacity: 0.85;
 }
 .fude-ws-fwspace {
   position: relative;
@@ -245,7 +245,7 @@
   font-size: 0.76em;
   line-height: inherit;
   pointer-events: none;
-  opacity: 0.8;
+  opacity: 0.92;
 }
 
 /* Optional 80-column guide */

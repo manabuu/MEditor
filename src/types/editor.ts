@@ -33,6 +33,51 @@ export type ThemePreference = 'system' | EditorTheme;
 
 export type ViewMode = 'editor' | 'split' | 'preview';
 
+export type IndentStyle = 'tab' | 'space';
+
+export type QuickMdKind = 'insert' | 'wrap' | 'prefix';
+
+export interface QuickMdItem {
+  id: string;
+  label: string;
+  kind: QuickMdKind;
+  value: string;
+  suffix?: string;
+  placeholder?: string;
+  icon?: string;
+}
+
+export const APP_VERSION = '1.0.0';
+
+export const DEFAULT_QUICK_SYMBOLS: string[] = [
+  '{', '}', '(', ')', '[', ']', '<', '>', ';', ':', '=',
+  '_', '+', '-', '*', '/', '\\', '"', "'", '`', '#', '&', '|', '=>', '->',
+];
+
+export const DEFAULT_QUICK_MD_ITEMS: QuickMdItem[] = [
+  {id: 'md-h1', label: '見出し1', kind: 'prefix', value: '# ', icon: 'h1'},
+  {id: 'md-h2', label: '見出し2', kind: 'prefix', value: '## ', icon: 'h2'},
+  {id: 'md-bold', label: '太字', kind: 'wrap', value: '**', suffix: '**', placeholder: '太字', icon: 'bold'},
+  {id: 'md-italic', label: '斜体', kind: 'wrap', value: '*', suffix: '*', placeholder: '斜体', icon: 'italic'},
+  {id: 'md-strike', label: '打ち消し線', kind: 'wrap', value: '~~', suffix: '~~', placeholder: '取消', icon: 'strike'},
+  {id: 'md-code', label: 'インラインコード', kind: 'wrap', value: '`', suffix: '`', placeholder: 'code', icon: 'code'},
+  {id: 'md-codeblock', label: 'コードブロック', kind: 'insert', value: '\n```javascript\n\n```\n', icon: 'codeblock'},
+  {id: 'md-ul', label: '箇条書き', kind: 'prefix', value: '- ', icon: 'ul'},
+  {id: 'md-ol', label: '番号リスト', kind: 'prefix', value: '1. ', icon: 'ol'},
+  {id: 'md-task', label: 'タスク', kind: 'prefix', value: '- [ ] ', icon: 'task'},
+  {id: 'md-quote', label: '引用', kind: 'prefix', value: '> ', icon: 'quote'},
+  {id: 'md-link', label: 'リンク', kind: 'wrap', value: '[', suffix: '](https://example.com)', placeholder: 'リンク名', icon: 'link'},
+  {id: 'md-table', label: '表を挿入', kind: 'insert', value: '\n| 項目 | 内容 |\n| --- | --- |\n| A | 説明 |\n| B | 説明 |\n', icon: 'table'},
+  {id: 'md-hr', label: '区切り線', kind: 'insert', value: '\n---\n', icon: 'hr'},
+  {
+    id: 'md-mermaid',
+    label: 'Mermaid',
+    kind: 'insert',
+    value: '\n```mermaid\nflowchart TD\n    A[開始] --> B{条件}\n    B -->|Yes| C[処理]\n    B -->|No| D[終了]\n```\n',
+    icon: 'mermaid',
+  },
+];
+
 export interface FontOption {
   id: string;
   label: string;
@@ -89,6 +134,7 @@ export interface EditorSettings {
   fontSize: number;
   lineHeight: number;
   tabSize: number;
+  indentStyle: IndentStyle;
   wordWrap: boolean;
   showLineNumbers: boolean;
   showTabs: boolean;
@@ -100,9 +146,12 @@ export interface EditorSettings {
   autoIndent: boolean;
   highlightActiveLine: boolean;
   showQuickBar: boolean;
+  syncMarkdownScroll: boolean;
   readOnly: boolean;
   keepAwake: boolean;
   selectionColor: string;
+  quickSymbols: string[];
+  quickMdItems: QuickMdItem[];
 }
 
 export interface EditorDocument {
@@ -168,6 +217,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   fontSize: 14,
   lineHeight: 1.6,
   tabSize: 4,
+  indentStyle: 'tab',
   wordWrap: true,
   showLineNumbers: true,
   showTabs: false,
@@ -179,9 +229,12 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   autoIndent: true,
   highlightActiveLine: true,
   showQuickBar: true,
+  syncMarkdownScroll: true,
   readOnly: false,
   keepAwake: false,
   selectionColor: '',
+  quickSymbols: DEFAULT_QUICK_SYMBOLS,
+  quickMdItems: DEFAULT_QUICK_MD_ITEMS,
 };
 
 export const DEFAULT_PRINT_SETTINGS: PrintSettings = {

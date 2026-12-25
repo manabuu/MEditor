@@ -24,10 +24,17 @@ import {
   Table,
   Undo2,
 } from 'lucide-react';
-import type {LanguageId} from '../types/editor';
+import {
+  DEFAULT_QUICK_MD_ITEMS,
+  DEFAULT_QUICK_SYMBOLS,
+  type LanguageId,
+  type QuickMdItem,
+} from '../types/editor';
 
 interface QuickBarProps {
   language: LanguageId;
+  symbols?: string[];
+  mdItems?: QuickMdItem[];
   canUndo: boolean;
   canRedo: boolean;
   readOnly: boolean;
@@ -43,10 +50,52 @@ interface QuickBarProps {
   onPrefixLines: (prefix: string) => void;
 }
 
-const CODE_SYMBOLS = ['{', '}', '(', ')', '[', ']', '<', '>', ';', ':', '=', '"', "'", '`', '#', '/', '\\', '_', '-', '*', '&', '|', '=>', '->'];
+function renderMdIcon(icon?: string): React.ReactNode {
+  switch (icon) {
+    case 'h1':
+      return <Heading1 className="h-4 w-4" />;
+    case 'h2':
+      return <Heading2 className="h-4 w-4" />;
+    case 'bold':
+      return <Bold className="h-4 w-4" />;
+    case 'italic':
+      return <Italic className="h-4 w-4" />;
+    case 'strike':
+      return <Strikethrough className="h-4 w-4" />;
+    case 'code':
+      return <Code className="h-4 w-4" />;
+    case 'codeblock':
+      return <FileCode2 className="h-4 w-4" />;
+    case 'ul':
+      return <List className="h-4 w-4" />;
+    case 'ol':
+      return <ListOrdered className="h-4 w-4" />;
+    case 'task':
+      return <CheckSquare className="h-4 w-4" />;
+    case 'quote':
+      return <Quote className="h-4 w-4" />;
+    case 'link':
+      return <Link className="h-4 w-4" />;
+    case 'table':
+      return <Table className="h-4 w-4" />;
+    case 'hr':
+      return <Minus className="h-4 w-4" />;
+    case 'mermaid':
+      return (
+        <>
+          <GitBranch className="h-3.5 w-3.5" />
+          <span className="text-[11px]">Mermaid</span>
+        </>
+      );
+    default:
+      return null;
+  }
+}
 
 export const QuickBar: React.FC<QuickBarProps> = ({
   language,
+  symbols = DEFAULT_QUICK_SYMBOLS,
+  mdItems = DEFAULT_QUICK_MD_ITEMS,
   canUndo,
   canRedo,
   readOnly,
@@ -67,6 +116,16 @@ export const QuickBar: React.FC<QuickBarProps> = ({
 
   const btnBase =
     'flex h-9 min-w-[36px] shrink-0 cursor-pointer items-center justify-center rounded-md px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] active:scale-95 disabled:opacity-35 whitespace-nowrap';
+
+  const handleMdClick = (item: QuickMdItem) => {
+    if (item.kind === 'prefix') {
+      onPrefixLines(item.value);
+    } else if (item.kind === 'wrap') {
+      onWrapSelection(item.value, item.suffix ?? '', item.placeholder ?? 'テキスト');
+    } else {
+      onInsertText(item.value);
+    }
+  };
 
   return (
     <div
@@ -102,18 +161,18 @@ export const QuickBar: React.FC<QuickBarProps> = ({
       <button type="button" onClick={onDedent} disabled={readOnly} title="インデント解除" className={btnBase}>
         <IndentDecrease className="h-4 w-4" />
       </button>
-      <button type="button" onClick={onIndent} disabled={readOnly} title="インデント" className={btnBase}>
+      <button type="button" onClick={onIndent} disabled={readOnly} title="インデント（スペース）" className={btnBase}>
         <IndentIncrease className="h-4 w-4" />
       </button>
       <button
         type="button"
         onClick={() => onInsertText('\t')}
         disabled={readOnly}
-        title="タブ文字（\t）を挿入"
-        className={`${btnBase} gap-1`}
+        title="タブ挿入"
+        aria-label="タブ挿入"
+        className={btnBase}
       >
-        <ArrowRightToLine className="h-3.5 w-3.5" />
-        <span className="text-[11px]">Tab</span>
+        <ArrowRightToLine className="h-4 w-4" />
       </button>
 
       <div className="mx-0.5 h-5 w-px shrink-0" style={{backgroundColor: 'var(--border-strong)'}} />
@@ -137,104 +196,35 @@ export const QuickBar: React.FC<QuickBarProps> = ({
         </>
       )}
 
-      {activeTab === 'md' ? (
-        <>
-          <button type="button" disabled={readOnly} title="見出し1" onClick={() => onPrefixLines('# ')} className={btnBase}>
-            <Heading1 className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="見出し2" onClick={() => onPrefixLines('## ')} className={btnBase}>
-            <Heading2 className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="太字" onClick={() => onWrapSelection('**', '**', '太字')} className={btnBase}>
-            <Bold className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="斜体" onClick={() => onWrapSelection('*', '*', '斜体')} className={btnBase}>
-            <Italic className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="打ち消し線" onClick={() => onWrapSelection('~~', '~~', '取消')} className={btnBase}>
-            <Strikethrough className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="インラインコード" onClick={() => onWrapSelection('`', '`', 'code')} className={btnBase}>
-            <Code className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            disabled={readOnly}
-            title="コードブロック"
-            onClick={() => onInsertText('\n```javascript\n\n```\n')}
-            className={btnBase}
-          >
-            <FileCode2 className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="箇条書き" onClick={() => onPrefixLines('- ')} className={btnBase}>
-            <List className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="番号リスト" onClick={() => onPrefixLines('1. ')} className={btnBase}>
-            <ListOrdered className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="タスク" onClick={() => onPrefixLines('- [ ] ')} className={btnBase}>
-            <CheckSquare className="h-4 w-4" />
-          </button>
-          <button type="button" disabled={readOnly} title="引用" onClick={() => onPrefixLines('> ')} className={btnBase}>
-            <Quote className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            disabled={readOnly}
-            title="リンク"
-            onClick={() => onWrapSelection('[', '](https://example.com)', 'リンク名')}
-            className={btnBase}
-          >
-            <Link className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            disabled={readOnly}
-            title="表を挿入"
-            onClick={() =>
-              onInsertText('\n| 項目 | 内容 |\n| --- | --- |\n| A | 説明 |\n| B | 説明 |\n')
-            }
-            className={btnBase}
-          >
-            <Table className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            disabled={readOnly}
-            title="区切り線"
-            onClick={() => onInsertText('\n---\n')}
-            className={btnBase}
-          >
-            <Minus className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            disabled={readOnly}
-            title="Mermaid図を挿入"
-            onClick={() =>
-              onInsertText(
-                '\n```mermaid\nflowchart TD\n    A[開始] --> B{条件}\n    B -->|Yes| C[処理]\n    B -->|No| D[終了]\n```\n'
-              )
-            }
-            className={`${btnBase} gap-1`}
-          >
-            <GitBranch className="h-3.5 w-3.5" />
-            <span className="text-[11px]">Mermaid</span>
-          </button>
-        </>
-      ) : (
-        CODE_SYMBOLS.map((sym) => (
-          <button
-            key={sym}
-            type="button"
-            disabled={readOnly}
-            onClick={() => onInsertText(sym)}
-            className={`${btnBase} font-mono text-sm`}
-          >
-            {sym}
-          </button>
-        ))
-      )}
+      {activeTab === 'md'
+        ? mdItems.map((item) => {
+            const iconNode = renderMdIcon(item.icon);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={readOnly}
+                title={item.label}
+                aria-label={item.label}
+                onClick={() => handleMdClick(item)}
+                className={iconNode ? `${btnBase} gap-1` : `${btnBase} px-2.5 text-[11px] font-medium`}
+              >
+                {iconNode ?? item.label}
+              </button>
+            );
+          })
+        : symbols.map((sym, idx) => (
+            <button
+              key={`${idx}-${sym}`}
+              type="button"
+              disabled={readOnly}
+              onClick={() => onInsertText(sym)}
+              title={sym === '\t' ? 'タブ挿入' : sym === ' ' ? '半角スペース' : sym}
+              className={`${btnBase} font-mono text-sm`}
+            >
+              {sym === '\t' ? '→|' : sym === ' ' ? '␣' : sym}
+            </button>
+          ))}
     </div>
   );
 };

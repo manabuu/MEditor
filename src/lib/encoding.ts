@@ -51,8 +51,9 @@ export function detectEncoding(bytes: Uint8Array): FileEncoding {
 
 export function detectLineEnding(text: string): LineEnding {
   if (text.includes('\r\n')) return 'CRLF';
+  if (text.includes('\n')) return 'LF';
   if (text.includes('\r')) return 'CR';
-  return 'LF';
+  return 'CRLF';
 }
 
 export function normalizeLineEndings(text: string): string {
